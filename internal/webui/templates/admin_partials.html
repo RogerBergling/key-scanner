@@ -12,7 +12,7 @@
     </summary>
     <div class="finding-body">
       {{if .Detail}}<p>{{.Detail}}</p>{{end}}
-      {{if .Fix}}<p class="fix">{{.Fix}}</p>{{end}}
+      {{if .Fix}}<div class="fix"><span class="fix-label">Remediation</span><p>{{.Fix}}</p></div>{{end}}
       <p class="fine mono">{{.ID}}</p>
     </div>
   </details>

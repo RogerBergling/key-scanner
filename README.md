@@ -270,9 +270,10 @@ correct: public clients do not trust it unless you installed the root.
 
 ### SSH host key
 
-Enter the hostname or IP address and an explicit port. The port must be listed
-in `SSH_SCAN_PORTS`; the default allowlist is `22,2222`. Add your custom SSH port
-to that environment value and restart the service to allow it. The scanner
+Enter the hostname or IP address and an explicit port. The form defaults to
+port `22`; change it to any port listed in `SSH_SCAN_PORTS` (the default
+allowlist is `22,2222`). Add your custom SSH port to that environment value and
+restart the service to allow it. The scanner
 performs key exchange only and aborts after the host key.
 
 ### SSH public key

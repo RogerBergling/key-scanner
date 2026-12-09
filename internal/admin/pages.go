@@ -74,16 +74,25 @@ func firstPort(ports []int, fallback int) int {
 	return fallback
 }
 
+func preferredPort(ports []int, preferred int) int {
+	for _, p := range ports {
+		if p == preferred {
+			return preferred
+		}
+	}
+	return firstPort(ports, preferred)
+}
+
 func (s *Server) adminScanPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
 	s.render(w, "scan", adminScanData{
 		baseData:       s.base(r, sess, "scan", "New scan"),
 		TLSPorts:       s.cfg.TLSPorts,
 		SSHPorts:       s.cfg.SSHPorts,
-		TLSDefault:     firstPort(s.cfg.TLSPorts, 443),
-		SSHDefault:     firstPort(s.cfg.SSHPorts, 22),
+		TLSDefault:     preferredPort(s.cfg.TLSPorts, 443),
+		SSHDefault:     preferredPort(s.cfg.SSHPorts, 22),
 		SSHLiveEnabled: s.cfg.SSHLiveEnabled,
 		ScanType:       "tls",
-		Port:           firstPort(s.cfg.TLSPorts, 443),
+		Port:           preferredPort(s.cfg.TLSPorts, 443),
 	})
 }
 
@@ -94,10 +103,10 @@ func (s *Server) adminScanSubmit(w http.ResponseWriter, r *http.Request, sess *s
 	}
 	kind := strings.TrimSpace(r.FormValue("type"))
 	target := strings.TrimSpace(r.FormValue("target"))
-	defaultPort := firstPort(s.cfg.TLSPorts, 443)
+	defaultPort := preferredPort(s.cfg.TLSPorts, 443)
 	if kind == "ssh-host" || kind == "ssh" {
 		kind = "ssh-host"
-		defaultPort = firstPort(s.cfg.SSHPorts, 22)
+		defaultPort = preferredPort(s.cfg.SSHPorts, 22)
 	} else if kind != "tls" {
 		kind = "tls"
 	}
@@ -186,8 +195,8 @@ func (s *Server) renderAdminScanError(w http.ResponseWriter, r *http.Request, se
 		baseData:       s.base(r, sess, "scan", "New scan"),
 		TLSPorts:       s.cfg.TLSPorts,
 		SSHPorts:       s.cfg.SSHPorts,
-		TLSDefault:     firstPort(s.cfg.TLSPorts, 443),
-		SSHDefault:     firstPort(s.cfg.SSHPorts, 22),
+		TLSDefault:     preferredPort(s.cfg.TLSPorts, 443),
+		SSHDefault:     preferredPort(s.cfg.SSHPorts, 22),
 		SSHLiveEnabled: s.cfg.SSHLiveEnabled,
 		ScanError:      message,
 		ScanType:       kind,

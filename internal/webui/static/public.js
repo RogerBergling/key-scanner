@@ -194,7 +194,16 @@
       details.appendChild(summary);
       const body = h("div", "finding-body");
       if (f.detail) body.appendChild(h("p", null, f.detail));
-      if (f.fix) body.appendChild(h("p", "fix", f.fix));
+      if (f.fix) {
+        const remediation = h("div", "fix");
+        remediation.appendChild(h("span", "fix-label", "Remediation"));
+        remediation.appendChild(h("p", null, f.fix));
+        const link = h("a", "fix-link", "Open the remediation playbook →");
+        link.href = "#remediation";
+        remediation.appendChild(link);
+        body.appendChild(remediation);
+      }
+      if (f.id) body.appendChild(h("p", "fine mono", f.id));
       details.appendChild(body);
       list.appendChild(details);
     }
@@ -532,6 +541,13 @@
   for (const b of $$("[data-goto]")) b.addEventListener("click", () => {
     activate(b.dataset.goto);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+  window.addEventListener("hashchange", () => {
+    const name = location.hash.slice(1);
+    if (document.getElementById("tab-" + name)) {
+      activate(name, false);
+      window.scrollTo(0, 0);
+    }
   });
   if (location.hash) activate(location.hash.slice(1), false);
 

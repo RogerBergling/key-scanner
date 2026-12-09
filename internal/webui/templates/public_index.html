@@ -141,7 +141,7 @@
             </div>
             <div>
               <label for="ssh-host-port">Port</label>
-              <input id="ssh-host-port" type="number" min="1" max="65535" value="{{index .SSHPorts 0}}" inputmode="numeric">
+              <input id="ssh-host-port" type="number" min="1" max="65535" value="{{.SSHDefault}}" inputmode="numeric">
             </div>
           </div>
           <p class="hint">Allowed ports: {{range $i, $p := .SSHPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. Add nonstandard ports to <code>SSH_SCAN_PORTS</code> in <code>.env</code>.</p>

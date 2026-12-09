@@ -265,11 +265,24 @@ func (s *Server) requestIsHTTPS(r *http.Request) bool {
 	return false
 }
 
+func preferredPort(ports []int, preferred int) int {
+	for _, p := range ports {
+		if p == preferred {
+			return preferred
+		}
+	}
+	if len(ports) > 0 {
+		return ports[0]
+	}
+	return preferred
+}
+
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	data := struct {
 		Version              string
 		TLSPorts             []int
 		SSHPorts             []int
+		SSHDefault           int
 		SSHLiveEnabled       bool
 		ClientContextEnabled bool
 		RatePerHour          int
@@ -277,6 +290,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		Version:              s.version,
 		TLSPorts:             s.cfg.TLSPorts,
 		SSHPorts:             s.cfg.SSHPorts,
+		SSHDefault:           preferredPort(s.cfg.SSHPorts, 22),
 		SSHLiveEnabled:       s.cfg.SSHLiveEnabled,
 		ClientContextEnabled: s.cfg.ClientContext,
 		RatePerHour:          s.cfg.ScanRatePerHour,

@@ -472,15 +472,15 @@ func kexFindings(k KexInfo) []model.Finding {
 	}
 	if len(weakKex) > 0 {
 		out = append(out, finding("ssh.weak_kex", "KEX", "Weak key-exchange algorithms are enabled", "high", "fail",
-			uniqueJoin(weakKex), "Set `KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512`; remove SHA-1 and group1."))
+			uniqueJoin(weakKex), "Edit `/etc/ssh/sshd_config`, set `KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512`, remove SHA-1/group1, run `sshd -t`, then reload sshd."))
 	}
 	if len(weakEnc) > 0 {
 		out = append(out, finding("ssh.weak_cipher", "Ciphers", "Weak SSH ciphers are enabled", "high", "fail",
-			uniqueJoin(weakEnc), "Set `Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com`; remove 3DES, RC4, Blowfish, CAST, and none."))
+			uniqueJoin(weakEnc), "Edit `/etc/ssh/sshd_config`, set `Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com`, remove 3DES/RC4/Blowfish/CAST/none, run `sshd -t`, then reload sshd."))
 	}
 	if len(weakMAC) > 0 {
 		out = append(out, finding("ssh.weak_mac", "MAC", "Weak SSH MACs are enabled", "medium", "warn",
-			uniqueJoin(weakMAC), "Set `MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com`; remove MD5, truncated SHA-1, and UMAC-64."))
+			uniqueJoin(weakMAC), "Edit `/etc/ssh/sshd_config`, set `MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com`; remove MD5/SHA-1/UMAC-64 entries, run `sshd -t`, then reload sshd. On UDM/UniFi, use supported device configuration because firmware may overwrite sshd_config."))
 	}
 	if !containsAny(k.KexAlgorithms, "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256") {
 		out = append(out, finding("ssh.kex_modern", "KEX", "No modern elliptic-curve key exchange advertised", "low", "warn",
