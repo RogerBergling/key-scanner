@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -84,8 +85,24 @@ func TestDialIPRejectsPrivate(t *testing.T) {
 	g := New([]int{443}, time.Second)
 	addr, _ := netip.ParseAddr("127.0.0.1")
 	_, err := g.DialIP(context.Background(), addr, 443)
-	if err == nil || !strings.Contains(err.Error(), "non-public") {
-		t.Fatalf("expected non-public refusal, got %v", err)
+	if !errors.Is(err, ErrTargetNotPermitted) {
+		t.Fatalf("expected generic target refusal, got %v", err)
+	}
+}
+
+func TestPrivateTargetErrorDoesNotLeakAddress(t *testing.T) {
+	g := New([]int{443}, 5*time.Second)
+	for _, raw := range []string{"192.168.10.11", "http://192.168.10.11/", "127.0.0.1"} {
+		_, err := g.ParseTarget(context.Background(), raw, 443)
+		if err == nil {
+			t.Fatalf("ParseTarget(%q) unexpectedly succeeded", raw)
+		}
+		if strings.Contains(err.Error(), "192.168") || strings.Contains(err.Error(), "127.0.0.1") {
+			t.Fatalf("private address leaked in error for %q: %v", raw, err)
+		}
+		if !errors.Is(err, ErrTargetNotPermitted) {
+			t.Fatalf("expected ErrTargetNotPermitted for %q, got %v", raw, err)
+		}
 	}
 }
 

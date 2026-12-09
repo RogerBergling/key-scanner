@@ -168,8 +168,8 @@ func TestPublicRejectsMissingHeadersAndPrivateTargets(t *testing.T) {
 		if res.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("private target should be rejected, got %d: %s", res.StatusCode, data)
 		}
-		if !strings.Contains(strings.ToLower(string(data)), "not a public") && !strings.Contains(strings.ToLower(string(data)), "blocked") {
-			t.Fatalf("expected SSRF refusal, got %s", data)
+		if !strings.Contains(strings.ToLower(string(data)), "not permitted") {
+			t.Fatalf("expected generic target refusal, got %s", data)
 		}
 	}
 	res, _ = postJSON(t, ts, "/api/tls", map[string]string{"mode": "live", "target": "127.0.0.1"}, true)

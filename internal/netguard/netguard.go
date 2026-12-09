@@ -18,6 +18,11 @@ import (
 	"golang.org/x/net/idna"
 )
 
+// ErrTargetNotPermitted is intentionally generic. A public scan must never
+// reveal whether a hostname resolved to a private address or which address it
+// resolved to; that is internal network information.
+var ErrTargetNotPermitted = errors.New("target is not permitted by the scanner policy")
+
 var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -122,7 +127,7 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 	t := Target{Host: host, Port: port, Original: raw}
 	if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
 		if !Public(addr) {
-			return Target{}, fmt.Errorf("address %s is not a public internet address", addr)
+			return Target{}, ErrTargetNotPermitted
 		}
 		t.Host = addr.String()
 		t.IsIP = true
@@ -152,7 +157,7 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 	for _, addr := range addrs {
 		addr = addr.Unmap()
 		if !Public(addr) {
-			return Target{}, fmt.Errorf("hostname resolves to non-public address %s and was blocked", addr)
+			return Target{}, ErrTargetNotPermitted
 		}
 		if _, ok := seen[addr]; ok {
 			continue
@@ -169,7 +174,7 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 // DialIP dials one of the exact addresses that ParseTarget already vetted.
 func (g *Guard) DialIP(ctx context.Context, ip netip.Addr, port int) (net.Conn, error) {
 	if !Public(ip.Unmap()) {
-		return nil, fmt.Errorf("refusing to dial non-public address %s", ip)
+		return nil, ErrTargetNotPermitted
 	}
 	return g.Dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.Unmap().String(), strconv.Itoa(port)))
 }
@@ -195,7 +200,7 @@ func (g *Guard) DialContext(ctx context.Context, network, address string) (net.C
 	var addrs []netip.Addr
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if !Public(addr) {
-			return nil, fmt.Errorf("refusing to dial non-public address %s", addr)
+			return nil, ErrTargetNotPermitted
 		}
 		addrs = []netip.Addr{addr.Unmap()}
 	} else {
@@ -208,7 +213,7 @@ func (g *Guard) DialContext(ctx context.Context, network, address string) (net.C
 		for _, addr := range resolved {
 			addr = addr.Unmap()
 			if !Public(addr) {
-				return nil, fmt.Errorf("hostname resolves to non-public address %s", addr)
+				return nil, ErrTargetNotPermitted
 			}
 			addrs = append(addrs, addr)
 		}
