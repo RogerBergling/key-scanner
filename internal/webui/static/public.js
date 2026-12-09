@@ -219,6 +219,11 @@
     const head = h("div", "cert-head");
     head.appendChild(h("div", "subject", cert.subject || "certificate"));
     if (cert.source) head.appendChild(badge(cert.source, cert.source === "leaf" ? "sev-pass" : "sev-info"));
+    if (cert.self_signed) {
+      const self = badge(cert.is_ca ? "self-signed root" : "self-signed leaf", cert.is_ca ? "sev-info" : "sev-critical");
+      self.title = cert.is_ca ? "Root CAs are self-signed by design" : "Self-signed leaf certificates are not trusted by public clients";
+      head.appendChild(self);
+    }
     card.appendChild(head);
     const dns = (cert.dns_names || []).concat(cert.ip_addresses || []);
     card.appendChild(kv([
@@ -242,6 +247,9 @@
       return stack;
     }
     for (const cert of chain) stack.appendChild(certCard(cert));
+    if (chain.some(c => c.self_signed && c.is_ca)) {
+      stack.appendChild(h("p", "fine", "Root CAs are self-signed by design. A self-signed root is not a finding; a self-signed leaf is."));
+    }
     return stack;
   }
 
@@ -356,7 +364,7 @@
 
   function renderTLS(data) {
     const frag = document.createDocumentFragment();
-    frag.appendChild(resultTop(data, data.target ? data.target + (data.address ? "  ·  " + data.address : "") : "", "TLS report"));
+    frag.appendChild(resultTop(data, data.target ? data.target + (data.address ? "  ·  " + data.address : "") : "", data.deep ? "Deep TLS report" : "TLS report"));
     const cert = data.certificate || {};
     const supported = (data.protocols || []).filter(p => p.supported).map(p => p.version);
     frag.appendChild(statGrid(
@@ -390,6 +398,9 @@
       leafBox.appendChild(certCard(data.certificate));
       const chainBox = h("div", "cert-stack");
       for (const c of data.chain || []) if (c.source !== "leaf") chainBox.appendChild(certCard(c));
+      if ((data.chain || []).some(c => c.self_signed && c.is_ca)) {
+        chainBox.appendChild(h("p", "fine", "Root CAs are self-signed by design. A self-signed root is not a finding; a self-signed leaf is."));
+      }
       frag.appendChild(section("Leaf certificate", leafBox));
       if (chainBox.childNodes.length) frag.appendChild(section("Issuer chain", chainBox));
     }
@@ -842,6 +853,9 @@
 
       try {
         const data = await api("/api/tls", payload, deep ? 120000 : 60000);
+        if (deep && !data.deep) {
+          throw new Error("Deep scan was requested but the server returned a shallow result. The scanner backend is older than this page; recreate it with the latest image.");
+        }
         const frag = mode === "live" ? renderTLS(data) : renderCertReport(data, payload.host || payload.pem.slice(0, 40));
         resultBox.appendChild(frag);
         show(resultBox, true);

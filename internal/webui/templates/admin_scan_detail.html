@@ -7,6 +7,7 @@
       <div>
         <h1 class="break">{{.Scan.Target}}</h1>
         {{template "scanMeta" .Scan}}
+        {{with .TLS}}{{with .Deep}}<span class="badge sev-pass">deep scan · {{.Probes}} probes · {{durationMS .DurationMS}}</span>{{end}}{{end}}
         {{if .ClientReported}}<span class="badge sev-medium">client-reported grade — not server-verified</span>{{end}}
       </div>
     </div>

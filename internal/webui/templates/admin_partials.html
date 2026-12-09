@@ -23,6 +23,8 @@
 
 {{define "certChain"}}
 {{if .}}
+{{$selfSignedCA := false}}
+{{range .}}{{if and .SelfSigned .IsCA}}{{$selfSignedCA = true}}{{end}}{{end}}
 <div class="cert-stack">
   {{range .}}
   <div class="cert-card">
@@ -30,7 +32,11 @@
       <span class="cert-subject mono">{{.Subject}}</span>
       {{if .Source}}<span class="badge {{if eq .Source "leaf"}}sev-pass{{else}}sev-info{{end}}">{{.Source}}</span>{{end}}
       {{if .IsCA}}<span class="badge sev-low">CA</span>{{end}}
-      {{if .SelfSigned}}<span class="badge sev-critical">self-signed</span>{{end}}
+      {{if .SelfSigned}}
+        {{if eq .Source "root"}}<span class="badge sev-info" title="Root CAs are self-signed by design">self-signed root</span>
+        {{else if .IsCA}}<span class="badge sev-low" title="A self-signed CA is only normal for a root">self-signed CA</span>
+        {{else}}<span class="badge sev-critical">self-signed leaf</span>{{end}}
+      {{end}}
     </div>
     <dl class="kv">
       <dt>Issuer</dt><dd>{{.Issuer}}</dd>
@@ -45,6 +51,7 @@
     </dl>
   </div>
   {{end}}
+  {{if $selfSignedCA}}<p class="fine">Root CAs are self-signed by design. A self-signed root is not a finding; a self-signed leaf is.</p>{{end}}
 </div>
 {{else}}<p class="empty">No certificates.</p>{{end}}
 {{end}}

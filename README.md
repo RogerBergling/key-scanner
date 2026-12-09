@@ -380,6 +380,11 @@ Use SSL Labs for that final external audit. Deep scans make roughly 20–60 extr
 probes and usually finish in a few seconds; a slow or filtered target may take
 longer. The public request timeout is raised to 120 seconds for deep mode.
 
+In the admin scan detail, the **Deep scan** card appears after the certificate,
+TLS-version, and TLS 1.2 cipher cards. A `deep scan · N probes` badge next to the
+scan metadata confirms it ran. The public result places the deep card between
+Quantum readiness and Findings.
+
 ### TLS paste mode
 
 Paste the leaf and any intermediates (and optionally the root) as PEM. The
@@ -553,6 +558,11 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
 
 A self-signed certificate is correctly graded F for public use. Do not ask
 visitors to click through warnings for a production service.
+
+A self-signed **root CA** is normal: root certificates are trust anchors and are
+self-signed by design. The critical `chain.selfsigned` finding is only for a
+self-signed **leaf** certificate. The scanner labels a root as a self-signed
+root, not as a vulnerable leaf.
 
 ### CSR test online
 
