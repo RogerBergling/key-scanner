@@ -58,6 +58,7 @@ type KexInfo struct {
 	MACS2C         []string `json:"mac_s2c,omitempty"`
 	CompressionC2S []string `json:"compression_c2s,omitempty"`
 	CompressionS2C []string `json:"compression_s2c,omitempty"`
+	PostQuantumKex []string `json:"post_quantum_kex,omitempty"`
 	HASSH          string   `json:"hassh,omitempty"`
 	HASSHServer    string   `json:"hassh_server,omitempty"`
 }
@@ -374,7 +375,23 @@ func parseKexInit(payload []byte) *KexInfo {
 	info.MACS2C = capList(info.MACS2C, 64)
 	info.CompressionC2S = capList(info.CompressionC2S, 16)
 	info.CompressionS2C = capList(info.CompressionS2C, 16)
+	info.PostQuantumKex = quantumKexAlgorithms(info.KexAlgorithms)
 	return info
+}
+
+// quantumKexAlgorithms returns the advertised SSH key-exchange algorithms that
+// combine a post-quantum KEM with a classical group. OpenSSH calls these
+// sntrup761x25519-sha512 (9.0+) and mlkem768x25519-sha256 (9.9+).
+func quantumKexAlgorithms(list []string) []string {
+	var out []string
+	for _, a := range list {
+		lower := strings.ToLower(a)
+		if strings.HasPrefix(lower, "mlkem") || strings.HasPrefix(lower, "sntrup") ||
+			(strings.Contains(lower, "mlkem") && strings.Contains(lower, "x25519")) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func capList(in []string, max int) []string {
@@ -482,9 +499,23 @@ func kexFindings(k KexInfo) []model.Finding {
 		out = append(out, finding("ssh.weak_mac", "MAC", "Weak SSH MACs are enabled", "medium", "warn",
 			uniqueJoin(weakMAC), "Edit `/etc/ssh/sshd_config`, set `MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com`; remove MD5/SHA-1/UMAC-64 entries, run `sshd -t`, then reload sshd. On UDM/UniFi, use supported device configuration because firmware may overwrite sshd_config."))
 	}
-	if !containsAny(k.KexAlgorithms, "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256") {
+	pqKex := k.PostQuantumKex
+	if len(pqKex) == 0 {
+		// Older stored results predate the field; classify what is on hand.
+		pqKex = quantumKexAlgorithms(k.KexAlgorithms)
+	}
+	if len(pqKex) > 0 {
+		out = append(out, finding("ssh.pq_kex", "Quantum", "Post-quantum SSH key exchange is available", "info", "pass",
+			"Hybrid KEX advertised: "+uniqueJoin(pqKex)+". These combine a post-quantum KEM with X25519 and protect session keys against harvest-now-decrypt-later attacks. Host-key signatures remain classical.",
+			""))
+	} else {
+		out = append(out, finding("ssh.pq_kex_missing", "Quantum", "SSH key exchange is classical only", "low", "warn",
+			"The server advertises no ML-KEM or sntrup761 hybrid key exchange, so recorded SSH sessions could be decrypted by a future quantum computer. Host-key signatures are a separate migration and also remain classical.",
+			"Upgrade OpenSSH to 9.9+ for `mlkem768x25519-sha256` (or 9.0+ for `sntrup761x25519-sha512@openssh.com`). In `/etc/ssh/sshd_config`, put the hybrid first in `KexAlgorithms`, for example `KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256`; run `sshd -t`, reload sshd, then rescan."))
+	}
+	if len(pqKex) == 0 && !containsAny(k.KexAlgorithms, "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256") {
 		out = append(out, finding("ssh.kex_modern", "KEX", "No modern elliptic-curve key exchange advertised", "low", "warn",
-			"KEX list: "+strings.Join(k.KexAlgorithms, ", "), "Enable curve25519-sha256 and ECDH as the preferred key exchange."))
+			"KEX list: "+strings.Join(k.KexAlgorithms, ", "), "Enable curve25519-sha256 and ECDH as the preferred key exchange; on OpenSSH 9.9+ prefer the hybrid mlkem768x25519-sha256."))
 	}
 	if !containsAny(k.EncryptionC2S, "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com") {
 		out = append(out, finding("ssh.cipher_aead", "Ciphers", "No AEAD SSH cipher advertised", "low", "warn",

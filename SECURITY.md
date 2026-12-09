@@ -111,6 +111,20 @@ safe to expose through a TLS reverse proxy.
 - **Data at rest.** SQLite file mode `0600`, directory `0700`. Disk encryption,
   volume permissions, and backups are the operator's responsibility.
 
+### Quantum posture
+
+- Live TLS reports the key-exchange group negotiated by the scanner's Go TLS
+  stack. Hybrid groups such as `X25519MLKEM768` receive a pass; classical-only
+  ECDHE receives a low readiness warning.
+- Live SSH reports the server's advertised hybrid KEX algorithms
+  (`mlkem768x25519-sha256`, `sntrup761x25519-sha512@openssh.com`). The handshake
+  still aborts immediately after the host key.
+- Hybrid key exchange protects session traffic from harvest-now-decrypt-later.
+  It does **not** make TLS certificate signatures or SSH host-key signatures
+  quantum-safe. The report shows those separately and never labels an endpoint
+  "quantum safe" from KEX alone.
+- No session key, private key, or derived secret is captured or stored.
+
 ### Out of scope
 
 - A user with root/container access can read the database, the admin password

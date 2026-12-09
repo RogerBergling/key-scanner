@@ -30,8 +30,21 @@ type Result struct {
 	Ciphers     []CipherInfo    `json:"ciphers"`
 	ALPN        string          `json:"alpn,omitempty"`
 	OCSP        OCSPInfo        `json:"ocsp"`
+	Quantum     QuantumInfo     `json:"quantum"`
 	HTTP        *HTTPInfo       `json:"http,omitempty"`
 	Notes       []string        `json:"notes,omitempty"`
+}
+
+// QuantumInfo separates the two post-quantum migrations that matter for TLS:
+// key exchange protects session traffic, while certificate signatures protect
+// authentication. Live scanners can observe the negotiated group, but a hybrid
+// post-quantum key exchange does not make the certificate signature quantum-safe.
+type QuantumInfo struct {
+	KeyExchange     string `json:"key_exchange,omitempty"`
+	KeyExchangeType string `json:"key_exchange_type,omitempty"`
+	KeyExchangePQ   bool   `json:"key_exchange_post_quantum"`
+	Signature       string `json:"signature,omitempty"`
+	SignaturePQ     bool   `json:"signature_post_quantum"`
 }
 
 // CertInfo is the display-safe representation of one certificate.

@@ -162,6 +162,10 @@
     const mid = h("div");
     mid.appendChild(h("h3", null, heading || "Result"));
     mid.appendChild(h("div", "target", target || data.target || data.address || ""));
+    if (data.scanned_at) {
+      const scanned = new Date(data.scanned_at);
+      if (!isNaN(scanned.getTime())) mid.appendChild(h("p", "fine", "Scanned " + scanned.toLocaleString()));
+    }
     if (data.summary) mid.appendChild(h("p", "sub", data.summary));
     const actions = h("div", "result-actions");
     if (extraActions) add(actions, extraActions);
@@ -274,6 +278,17 @@
       const line = h("p", "fine", "Trusted root: " + data.verified_by);
       frag.appendChild(line);
     }
+    if (data.quantum) {
+      const quantum = data.quantum;
+      const pq = !!quantum.key_exchange_post_quantum;
+      const quantumCards = statGrid(
+        stat("Key exchange", quantum.key_exchange || "not reported", pq ? "ok" : "warn"),
+        stat("PQ protection", quantum.key_exchange_type || (pq ? "post-quantum" : "classical"), pq ? "ok" : "warn"),
+        stat("Certificate signature", quantum.signature || "—", quantum.signature_post_quantum ? "ok" : "")
+      );
+      frag.appendChild(section("Quantum readiness", quantumCards, h("p", "fine",
+        "Hybrid post-quantum key exchange protects session traffic against harvest-now-decrypt-later. Certificate signatures are a separate migration and remain classical until the CA issues ML-DSA certificates.")));
+    }
     frag.appendChild(section("Findings", renderFindings(data.findings)));
 
     if (data.certificate) {
@@ -374,6 +389,16 @@
       stat("HASSH", data.kex && data.kex.hassh ? data.kex.hassh : "—"),
       stat("HASSH server", data.kex && data.kex.hassh_server ? data.kex.hassh_server : "—")
     ));
+    if (data.kex) {
+      const pqKex = data.kex.post_quantum_kex || [];
+      const quantumCards = statGrid(
+        stat("PQ key exchange", pqKex.length ? "available" : "not available", pqKex.length ? "ok" : "warn"),
+        stat("Hybrid KEX", pqKex.length ? pqKex[0] : "—"),
+        stat("Host-key signatures", "classical", "")
+      );
+      frag.appendChild(section("Quantum readiness", quantumCards, h("p", "fine",
+        "Hybrid SSH key exchange protects session keys against harvest-now-decrypt-later. Host-key signatures (Ed25519, ECDSA, or RSA) are a separate migration and remain classical until OpenSSH adds ML-DSA host keys.")));
+    }
     if (data.banner) frag.appendChild(section("Banner", pre(data.banner)));
     frag.appendChild(section("Findings", renderFindings(data.findings)));
     if (data.host_keys && data.host_keys.length) {
@@ -483,7 +508,17 @@
     const timer = setTimeout(() => controller.abort(), 60000);
     let res;
     try {
-      res = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}), signal: controller.signal });
+      // A unique query string keeps scans fresh even if a reverse proxy in
+      // front of the scanner is misconfigured to cache POST responses by URL.
+      const separator = path.includes("?") ? "&" : "?";
+      const url = path + separator + "scan=" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+      res = await fetch(url, {
+        method: "POST",
+        cache: "no-store",
+        headers,
+        body: JSON.stringify(body || {}),
+        signal: controller.signal,
+      });
     } finally {
       clearTimeout(timer);
     }

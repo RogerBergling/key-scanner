@@ -80,6 +80,7 @@
     <tbody>
       <tr><td>TLS 1.0 / 1.1 enabled</td><td>Require TLS 1.2+. HAProxy: <code>ssl-default-bind-options ssl-min-ver TLSv1.2</code>.</td></tr>
       <tr><td>Weak TLS 1.2 ciphers / no forward secrecy</td><td>Use ECDHE + AEAD only. HAProxy: set <code>ssl-default-bind-ciphers</code> to ECDHE-GCM/CHACHA suites and remove RSA-kex/CBC suites.</td></tr>
+      <tr><td>Classical-only TLS key exchange</td><td>Enable hybrid PQ key exchange on TLS 1.3. HAProxy built against OpenSSL 3.5+: <code>ssl-default-bind-curves X25519MLKEM768:X25519:P-256</code> (or <code>curves …</code> on the bind line). Certificate signatures remain classical.</td></tr>
       <tr><td>Chain not trusted / incomplete</td><td>Serve leaf + all intermediates. HAProxy <code>crt</code> file: leaf first, then intermediates, then private key; verify with <code>openssl verify</code>.</td></tr>
       <tr><td>Weak key / SHA-1 signature</td><td>Reissue with ECDSA P-256/Ed25519 or RSA 3072+, SHA-256+.</td></tr>
       <tr><td>Certificate expiry / lifetime</td><td>Use 90 days or less and automate renewal (ACME/certbot/cert-manager); reload HAProxy after renewal.</td></tr>
@@ -119,6 +120,7 @@ frontend fe_https
       <tr><td>RSA 2048 host key</td><td>Rotate to Ed25519 or RSA 3072/4096; update known_hosts and client pinning.</td></tr>
       <tr><td>DSA host key</td><td>Remove DSA and generate Ed25519; reload sshd.</td></tr>
       <tr><td>Weak KEX / ciphers / MACs</td><td>Use curve25519/ECDH, ChaCha20-Poly1305/AES-GCM, and ETM SHA-2; remove SHA-1, group1, 3DES, RC4, CBC-only, MD5.</td></tr>
+      <tr><td>Classical-only SSH key exchange</td><td>OpenSSH 9.9+ or 9.0+ with <code>sntrup761x25519-sha512@openssh.com</code>. Set <code>KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256</code>, run <code>sshd -t</code>, reload. Host-key signatures remain classical.</td></tr>
     </tbody>
   </table>
 
@@ -130,7 +132,7 @@ ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ""
 HostKey /etc/ssh/ssh_host_ed25519_key
 HostKey /etc/ssh/ssh_host_ecdsa_key
 HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256
-KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
 Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
 MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
 PasswordAuthentication no
@@ -139,17 +141,18 @@ PubkeyAuthentication yes
 # Validate and reload
 sshd -t
 systemctl reload sshd</pre>
-  <p class="note">On UniFi/UDM, sshd configuration may be firmware-managed. Use supported device configuration or vendor guidance; do not blindly edit system files that firmware overwrites.</p>
+  <p class="note">On UniFi/UDM, sshd configuration may be firmware-managed. Use supported device configuration or vendor guidance; do not blindly edit system files that firmware overwrites. The <code>mlkem768x25519-sha256</code> KEX name requires OpenSSH 9.9+; on 9.0–9.8 use only <code>sntrup761x25519-sha512@openssh.com</code>. Hybrid KEX protects session traffic; host-key signatures remain classical.</p>
 
   <h3>Verify after remediation</h3>
   <pre># TLS
 openssl s_client -connect example.com:443 -servername example.com -showcerts
+openssl s_client -groups X25519MLKEM768 -connect example.com:443 | grep -i "Negotiated TLS1.3 group"
 openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem
 
-# SSH host key and algorithms
+# SSH host key, algorithms, and PQ KEX
 ssh-keyscan -t ed25519,ecdsa,rsa example.com
 ssh -Q HostKeyAlgorithms
-ssh -Q KexAlgorithms</pre>
+ssh -Q kex | grep -E "mlkem|sntrup"</pre>
 </main>
 </body>
 </html>{{end}}

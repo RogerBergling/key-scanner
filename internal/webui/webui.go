@@ -3,7 +3,9 @@ package webui
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -22,6 +24,31 @@ var Version = "dev"
 
 // AssetVersion busts browser caches when the binary changes.
 var AssetVersion = "dev"
+
+// StaticVersion is a short content hash of the embedded static assets. It keeps
+// cache busting effective even when the binary was built without version or
+// commit ldflags (for example, a local `go build`).
+func StaticVersion() string {
+	sub, err := Static()
+	if err != nil {
+		return "dev"
+	}
+	h := sha256.New()
+	_ = fs.WalkDir(sub, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		data, readErr := fs.ReadFile(sub, path)
+		if readErr != nil {
+			return nil
+		}
+		_, _ = h.Write([]byte(path))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(data)
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
 
 // Funcs are shared by all templates.
 var Funcs = template.FuncMap{

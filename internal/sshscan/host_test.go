@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RogerBergling/key-scanner/internal/model"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -92,4 +93,54 @@ func TestHostKeyCaptureAbortsBeforeAuthentication(t *testing.T) {
 	if authAttempted {
 		t.Fatal("client sent a user authentication request after the host key callback")
 	}
+}
+
+func TestQuantumKexFindings(t *testing.T) {
+	classical := KexInfo{
+		KexAlgorithms: []string{"curve25519-sha256", "ecdh-sha2-nistp256"},
+	}
+	f := kexFindings(classical)
+	if !hasSSHFinding(f, "ssh.pq_kex_missing") {
+		t.Fatal("expected ssh.pq_kex_missing when only classical KEX is advertised")
+	}
+	if hasSSHFinding(f, "ssh.pq_kex") {
+		t.Fatal("must not report a PQ pass for a classical KEX list")
+	}
+
+	hybrid := KexInfo{
+		KexAlgorithms: []string{
+			"mlkem768x25519-sha256",
+			"sntrup761x25519-sha512@openssh.com",
+			"curve25519-sha256",
+		},
+	}
+	hybrid.PostQuantumKex = quantumKexAlgorithms(hybrid.KexAlgorithms)
+	if len(hybrid.PostQuantumKex) != 2 {
+		t.Fatalf("expected two hybrid KEX algorithms, got %v", hybrid.PostQuantumKex)
+	}
+	f = kexFindings(hybrid)
+	if !hasSSHFinding(f, "ssh.pq_kex") {
+		t.Fatal("expected ssh.pq_kex pass for hybrid KEX")
+	}
+	if hasSSHFinding(f, "ssh.pq_kex_missing") {
+		t.Fatal("must not warn about missing PQ KEX when a hybrid is advertised")
+	}
+	if hasSSHFinding(f, "ssh.kex_modern") {
+		t.Fatal("hybrid KEX should satisfy the modern KEX check")
+	}
+
+	// Stored results from before the field existed still classify correctly.
+	old := KexInfo{KexAlgorithms: []string{"sntrup761x25519-sha512@openssh.com"}}
+	if !hasSSHFinding(kexFindings(old), "ssh.pq_kex") {
+		t.Fatal("expected on-the-fly PQ classification for older stored results")
+	}
+}
+
+func hasSSHFinding(findings []model.Finding, id string) bool {
+	for _, f := range findings {
+		if f.ID == id {
+			return true
+		}
+	}
+	return false
 }

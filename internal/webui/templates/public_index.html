@@ -33,7 +33,7 @@
       <div>
         <p class="eyebrow">certificate intelligence</p>
         <h1>Is your certificate<br><span>future proof?</span></h1>
-        <p class="lede">Inspect a live TLS endpoint or paste a chain. Check the trust path, key strength, signature algorithm, protocol support, HSTS, OCSP stapling, and browser-facing headers. Then check your SSH keys the same way.</p>
+        <p class="lede">Inspect a live TLS endpoint or paste a chain. Check the trust path, key strength, signature algorithm, protocol support, hybrid post-quantum key exchange, HSTS, OCSP stapling, and browser-facing headers. Then check your SSH keys the same way.</p>
         <div class="hero-notes">
           <span><b>01</b> live chain validation</span>
           <span><b>02</b> SSRF-guarded probes</span>
@@ -91,6 +91,7 @@
             <li><span>Key</span> RSA size, ECDSA curve, Ed25519, signature algorithm</li>
             <li><span>Policy</span> 200-day CA/B limit, 90-day best practice, SAN coverage</li>
             <li><span>Protocol</span> TLS 1.0–1.3, cipher suites, forward secrecy, AEAD</li>
+            <li><span>Quantum</span> hybrid post-quantum key exchange, with a separate signature caveat</li>
             <li><span>Revocation</span> OCSP stapling, must-staple, SCT presence</li>
             <li><span>Web</span> HTTPS redirect, HSTS, CSP, frame protection, cookie flags</li>
           </ul>
@@ -133,7 +134,7 @@
 
         <form class="card form-card" id="ssh-host-form" autocomplete="off">
           <p class="card-title">Live host key check</p>
-          <p class="sub">The server performs SSH key exchange only. It does not authenticate, run commands, or transfer files.</p>
+          <p class="sub">The server performs SSH key exchange only. It does not authenticate, run commands, or transfer files. Results include host keys, ciphers, MACs, and post-quantum hybrid KEX support.</p>
           <div class="ssh-target-grid">
             <div>
               <label for="ssh-host-input">Hostname or IP</label>
@@ -341,13 +342,13 @@ ssh-keyscan -t ed25519,ecdsa,rsa ssh.example.com &gt;&gt; ~/.ssh/known_hosts</co
           <p class="eyebrow">ssh · algorithms</p>
           <h3>KEX, ciphers, MACs, and passwords</h3>
           <pre><code># /etc/ssh/sshd_config
-KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
 Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
 MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
 PasswordAuthentication no
 PubkeyAuthentication yes
 PermitRootLogin prohibit-password</code></pre>
-          <p class="fine">Remove SHA-1 KEX, group1, 3DES, RC4, Blowfish, CAST, CBC-only suites, MD5 MACs, and truncated SHA-1 MACs. Keep at least one modern algorithm every supported client can negotiate.</p>
+          <p class="fine">Remove SHA-1 KEX, group1, 3DES, RC4, Blowfish, CAST, CBC-only suites, MD5 MACs, and truncated SHA-1 MACs. Keep at least one modern algorithm every supported client can negotiate. The <code>mlkem768x25519-sha256</code> name requires OpenSSH 9.9+; on 9.0–9.8 omit that name and keep <code>sntrup761x25519-sha512@openssh.com</code>. Hybrid KEX protects sessions, not host-key signatures.</p>
           <p class="notice">The live SSH check now stops immediately after the host-key exchange, before user authentication. It does not send a username or password. If the firewall still records a pre-auth TCP close, that is a KEX-only connection, not a login attempt.</p>
         </article>
 
@@ -376,6 +377,25 @@ frontend fe_https
         </article>
 
         <article class="card guide">
+          <p class="eyebrow">quantum · tls + ssh</p>
+          <h3>Enable hybrid post-quantum key exchange</h3>
+          <p>Hybrid key exchange combines a classical group with ML-KEM or sntrup761. It protects session keys against harvest-now-decrypt-later. It does <strong>not</strong> make certificate signatures or SSH host-key signatures quantum-safe; those remain classical until CAs and OpenSSH ship ML-DSA.</p>
+          <p class="eyebrow">tls · haproxy + openssl 3.5+</p>
+          <pre><code>global
+  ssl-default-bind-curves X25519MLKEM768:X25519:P-256
+
+# or on one listener
+bind :443 ssl crt /etc/haproxy/certs/site.pem curves X25519MLKEM768:X25519:P-256</code></pre>
+          <p class="fine">Test the curve list first: older OpenSSL builds reject unknown groups. Verify with <code>openssl s_client -groups X25519MLKEM768 -connect example.com:443</code>; look for the negotiated TLS 1.3 group.</p>
+          <p class="eyebrow">ssh · openssh 9.9+</p>
+          <pre><code># /etc/ssh/sshd_config
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256
+# sshd -t && systemctl reload sshd
+ssh -Q kex | grep -E 'mlkem|sntrup'</code></pre>
+          <p class="fine">OpenSSH 9.9+ provides <code>mlkem768x25519-sha256</code>; 9.0–9.8 can use <code>sntrup761x25519-sha512@openssh.com</code>. Remove the mlkem name on older releases or <code>sshd -t</code> will fail. Keep a classical curve as fallback for older clients.</p>
+        </article>
+
+        <article class="card guide">
           <p class="eyebrow">tls · findings</p>
           <h3>Finding → fix</h3>
           <div class="table-wrap">
@@ -384,6 +404,7 @@ frontend fe_https
               <tbody>
                 <tr><td>TLS 1.0/1.1 enabled</td><td>Require TLS 1.2+ in the proxy: HAProxy <code>ssl-default-bind-options ssl-min-ver TLSv1.2</code>. Remove old protocol exceptions.</td></tr>
                 <tr><td>Weak TLS 1.2 cipher / no PFS</td><td>Use ECDHE + AES-GCM/ChaCha20 only. Remove RSA-kex, CBC-only, RC4, 3DES, NULL, EXPORT.</td></tr>
+                <tr><td>Classical-only TLS key exchange</td><td>Enable a hybrid PQ group on TLS 1.3. HAProxy built against OpenSSL 3.5+: <code>ssl-default-bind-curves X25519MLKEM768:X25519:P-256</code>. Certificate signatures remain classical.</td></tr>
                 <tr><td>Chain not trusted / incomplete</td><td>Serve leaf + intermediates. HAProxy <code>crt</code> file must contain leaf first, then intermediates, then private key. Verify with <code>openssl verify</code>.</td></tr>
                 <tr><td>Weak key / SHA-1 signature</td><td>Reissue with ECDSA P-256/Ed25519 or RSA 3072+, SHA-256 or stronger.</td></tr>
                 <tr><td>Expiry / long lifetime</td><td>Use 90 days or less; automate ACME and reload HAProxy after renewal.</td></tr>

@@ -75,6 +75,36 @@ Remove SHA-1 KEX, group1, 3DES, RC4, Blowfish, CAST, CBC-only suites, MD5 MACs,
 and truncated SHA-1 MACs. Keep at least one modern algorithm every required
 client supports.
 
+### Post-quantum SSH key exchange
+
+`ssh.pq_kex_missing` means the server advertises no hybrid key exchange. This is
+a readiness finding, not a break: classical ECDHE is still safe against current
+computers. It matters for **harvest-now-decrypt-later**, where recorded sessions
+are decrypted after a future quantum computer becomes available.
+
+Upgrade to OpenSSH 9.9+ for `mlkem768x25519-sha256`, or 9.0+ for
+`sntrup761x25519-sha512@openssh.com`, then prefer the hybrid:
+
+```text
+# /etc/ssh/sshd_config
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256
+```
+
+```bash
+sshd -t
+systemctl reload sshd
+ssh -Q kex | grep -E 'mlkem|sntrup'
+```
+
+On OpenSSH 9.0–9.8, omit `mlkem768x25519-sha256` because the name does not exist
+there and `sshd -t` will fail. Keep `curve25519-sha256` as a fallback for older
+clients.
+
+Hybrid KEX protects the SSH session key. **Host-key signatures remain
+classical**: Ed25519, ECDSA, and RSA host keys are not post-quantum, and
+OpenSSH has not shipped ML-DSA host keys. The proof of server identity is a
+separate migration from the session encryption.
+
 ### `Invalid user key-scanner` in firewall logs
 
 The live SSH host-key check performs **key exchange only**. It now aborts the
@@ -168,6 +198,41 @@ frontend fe_https
 Add `preload` only when every subdomain is HTTPS-ready. A CSP that breaks the
 application is worse than a missing CSP; test in report-only mode first if your
 stack supports it.
+
+### Post-quantum TLS key exchange
+
+`tls.pq_kex_classical` means the observed TLS 1.3 handshake used a classical
+group such as X25519 or P-256. It is not a current break, but recorded traffic
+could be decrypted after a future quantum computer arrives.
+
+Hybrid key exchange requires a TLS library with ML-KEM support. OpenSSL 3.5+
+supports `X25519MLKEM768` natively; HAProxy passes the group list to that
+library:
+
+```haproxy
+global
+  # Requires OpenSSL 3.5+ (HAProxy 3.x recommended). Test first: older builds
+  # reject unknown group names and refuse to start.
+  ssl-default-bind-curves X25519MLKEM768:X25519:P-256
+```
+
+Or scope it to one listener:
+
+```haproxy
+bind :443 ssl crt /etc/haproxy/certs/site.pem curves X25519MLKEM768:X25519:P-256
+```
+
+```bash
+haproxy -c -f /etc/haproxy/haproxy.cfg
+systemctl reload haproxy
+openssl s_client -groups X25519MLKEM768 -connect example.com:443 2>/dev/null |
+  grep -i "Negotiated TLS1.3 group"
+```
+
+The scanner emits `tls.pq_kex` when it negotiates a hybrid group. This protects
+the **session key** only. TLS certificate signatures remain ECDSA, RSA, or
+Ed25519 until the CA issues ML-DSA certificates; do not describe the endpoint as
+fully quantum-safe based on key exchange alone.
 
 ### OCSP stapling / Let's Encrypt
 

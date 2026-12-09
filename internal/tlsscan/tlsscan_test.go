@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -143,5 +144,50 @@ func TestOCSPNotApplicableWithoutResponderURL(t *testing.T) {
 	f = ocspFindings(OCSPInfo{}, &CertInfo{OCSPServers: []string{"http://ocsp.example.test"}})
 	if !hasFinding(f, "ocsp.missing") {
 		t.Fatal("expected ocsp.missing when an OCSP URL exists but no staple was sent")
+	}
+}
+
+func TestQuantumTLSClassification(t *testing.T) {
+	cases := []struct {
+		curve tls.CurveID
+		pq    bool
+		kind  string
+	}{
+		{tls.X25519MLKEM768, true, "hybrid post-quantum"},
+		{tls.SecP256r1MLKEM768, true, "hybrid post-quantum"},
+		{tls.SecP384r1MLKEM1024, true, "hybrid post-quantum"},
+		{tls.MLKEM1024, true, "post-quantum"},
+		{tls.X25519, false, "classical"},
+		{tls.CurveP256, false, "classical"},
+	}
+	for _, tc := range cases {
+		q := inspectQuantum(&tls.ConnectionState{CurveID: tc.curve}, nil)
+		if q.KeyExchange != tc.curve.String() {
+			t.Fatalf("curve %s: KeyExchange = %q", tc.curve, q.KeyExchange)
+		}
+		if q.KeyExchangePQ != tc.pq || q.KeyExchangeType != tc.kind {
+			t.Fatalf("curve %s: got pq=%v kind=%q", tc.curve, q.KeyExchangePQ, q.KeyExchangeType)
+		}
+	}
+
+	pq := inspectQuantum(&tls.ConnectionState{CurveID: tls.X25519MLKEM768},
+		&CertInfo{SignatureAlg: "ECDSA-SHA256", PublicKeyAlg: "ECDSA"})
+	if !hasFinding(quantumFindings(pq), "tls.pq_kex") {
+		t.Fatal("expected tls.pq_kex pass for a hybrid group")
+	}
+	if pq.SignaturePQ {
+		t.Fatal("classical ECDSA certificate must not be reported as post-quantum")
+	}
+	if !isPQSignature("ML-DSA-65") || isPQSignature("Ed25519") {
+		t.Fatal("post-quantum signature classification is wrong")
+	}
+
+	classical := inspectQuantum(&tls.ConnectionState{CurveID: tls.X25519}, nil)
+	f := quantumFindings(classical)
+	if !hasFinding(f, "tls.pq_kex_classical") {
+		t.Fatal("expected tls.pq_kex_classical warning for a classical group")
+	}
+	if hasFinding(f, "tls.pq_kex") {
+		t.Fatal("must not report a PQ pass for a classical group")
 	}
 }

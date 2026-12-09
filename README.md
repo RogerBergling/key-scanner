@@ -4,8 +4,9 @@
 
 `key-scanner` is a self-hosted public scanner with a separate, private admin app.
 It performs SSL Labs-style live TLS inspection, grades certificate chains and
-CSRs offline, checks SSH host keys and public keys, and documents the OpenSSL
-and OpenSSH commands needed to create and convert safe material.
+CSRs offline, checks SSH host keys and public keys, verifies hybrid post-quantum
+key exchange on TLS and SSH, and documents the OpenSSL and OpenSSH commands
+needed to create and convert safe material.
 
 The public page returns results to the visitor's browser. The collected request
 metadata and stored scans are **never exposed on a public URL**; they are only
@@ -35,6 +36,9 @@ visible on the authenticated admin listener, which binds to loopback by default.
   15 March 2026, **100 days** from 15 March 2027, and **47 days** from 15 March
   2029. 90 days or less is treated as best practice.
 - Parses stapled OCSP, must-staple, and embedded Certificate Transparency SCTs.
+- Reports the negotiated TLS 1.3 key-exchange group and flags hybrid
+  post-quantum groups (X25519MLKEM768 and related) separately from classical
+  ECDHE groups. Certificate signatures are reported as a separate migration.
 - Probes HTTP→HTTPS redirect, HSTS, CSP, frame protection, nosniff, referrer
   policy, permissions policy, server banners, and cookie flags (names and flags
   only; values are not stored).
@@ -59,6 +63,10 @@ Paste mode grades a PEM/DER chain without any outbound connection.
   does not send a username, password, or key. It collects offered host keys,
   fingerprints, the SSH banner, KEX/cipher/MAC lists, and HASSH-style
   fingerprints. Private/loopback targets and non-allowed ports are refused.
+- Detects hybrid post-quantum SSH KEX advertised by the server, including
+  `mlkem768x25519-sha256` (OpenSSH 9.9+) and
+  `sntrup761x25519-sha512@openssh.com` (OpenSSH 9.0+). Host-key signatures are
+  still classical and the report says so explicitly.
 
 ### Certificate tools
 
@@ -159,6 +167,53 @@ openssl s_client -connect example.com:443 -servername example.com </dev/null 2>/
 
 An empty result means stapling is not applicable.
 
+### Post-quantum readiness (TLS and SSH)
+
+The scanner checks the transport key exchange, not just certificate strength.
+These are separate migrations:
+
+| Layer | What is checked | What the result means |
+| --- | --- | --- |
+| TLS key exchange | Negotiated TLS 1.3 group | Hybrid groups such as `X25519MLKEM768` combine X25519 with ML-KEM-768. A pass means the observed handshake used one. |
+| TLS signatures | Leaf signature/public-key algorithm | Certificates are still ECDSA, RSA, or Ed25519. Hybrid key exchange does **not** make signatures quantum-safe. |
+| SSH key exchange | Advertised `KexAlgorithms` | A pass means a hybrid KEX such as `mlkem768x25519-sha256` or `sntrup761x25519-sha512@openssh.com` is offered. |
+| SSH host keys | Host-key type | Ed25519, ECDSA, and RSA host-key signatures remain classical; OpenSSH has not shipped ML-DSA host keys. |
+
+Findings:
+
+- `tls.pq_kex` and `ssh.pq_kex` are informational passes. Hybrid key exchange
+  protects recorded session traffic from harvest-now-decrypt-later attacks.
+- `tls.pq_kex_classical` and `ssh.pq_kex_missing` are low warnings. Classical
+  ECDHE is not broken today; this is a forward-looking readiness signal.
+- The report never calls an endpoint "quantum safe" from key exchange alone.
+  Certificate and host-key signatures, trust anchors, and client support are a
+  separate migration.
+
+Enable hybrid key exchange:
+
+```haproxy
+# HAProxy built against OpenSSL 3.5+
+ssl-default-bind-curves X25519MLKEM768:X25519:P-256
+```
+
+```text
+# /etc/ssh/sshd_config (OpenSSH 9.9+)
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256
+```
+
+Verify after reload:
+
+```bash
+openssl s_client -groups X25519MLKEM768 -connect example.com:443 2>/dev/null |
+  grep -i "Negotiated TLS1.3 group"
+ssh -Q kex | grep -E 'mlkem|sntrup'
+```
+
+Older OpenSSL builds reject unknown curve names, so run `haproxy -c` before
+reloading. OpenSSH 9.0–9.8 supports `sntrup761x25519-sha512@openssh.com` but not
+the ML-KEM name; omit `mlkem768x25519-sha256` there or `sshd -t` will fail. See
+the [OpenSSH post-quantum page](https://www.openssh.com/pq.html).
+
 ### Remediation
 
 Findings include a remediation field, and the public **Remediation** tab gives
@@ -168,6 +223,8 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 - `ssh-rsa` removal, RSA 2048 rotation, and modern SSH KEX/cipher/MAC settings.
 - HAProxy TLS 1.2+ configuration, cipher lists, full-chain `crt` files, HSTS,
   redirects, security headers, and OCSP guidance.
+- Hybrid post-quantum key exchange for TLS (HAProxy + OpenSSL 3.5+) and SSH
+  (OpenSSH 9.9+), with explicit signature caveats.
 - Verification commands for both TLS and SSH.
 
 ## Screenshots
@@ -175,6 +232,10 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | Public TLS scan | Public SSH key analysis |
 | --- | --- |
 | ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
+
+| Public SSH host check | Remediation playbook |
+| --- | --- |
+| ![SSH host scan](docs/screenshots/public-ssh-host.png) | ![Public remediation playbook](docs/screenshots/public-remediation.png) |
 
 | Private dashboard | Scan detail |
 | --- | --- |
@@ -188,9 +249,9 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | --- | --- |
 | ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) | ![Admin bulk scan actions](docs/screenshots/admin-scans.png) |
 
-| Remediation playbook | Admin-only internal scan |
-| --- | --- |
-| ![Public remediation playbook](docs/screenshots/public-remediation.png) | ![Admin internal scan](docs/screenshots/admin-scan.png) |
+| Admin-only internal scan |
+| --- |
+| ![Admin internal scan](docs/screenshots/admin-scan.png) |
 
 ### Client telemetry (admin only)
 
@@ -266,6 +327,14 @@ location / {
 If you want client TLS fingerprints (JA3/JA4) in the admin, configure your proxy
 to send `X-TLS-JA3`, `X-TLS-JA4`, `X-TLS-Version`, and `X-TLS-Cipher` to the
 public listener. They are recorded only from trusted proxies.
+
+Do **not** cache `/` or `/api/*` in a reverse proxy. Scan requests are POSTs whose
+target is in the body. A cache keyed only by URL can return the same result for
+every target. key-scanner sends `Cache-Control: no-store`, CDN and surrogate
+no-store headers, and a unique query string on scan requests, but fixing the
+proxy cache rule is still required. If you see identical results, test
+`https://github.com` and `https://cloudflare.com` and check the target, address,
+scan time, and certificate shown at the top of each result.
 
 ## Using the scanner
 
@@ -819,6 +888,9 @@ private request telemetry that public checkers do not give you.
   measure what its Go `crypto/tls` stack can offer; a legacy protocol or cipher
   unsupported by that stack is reported as a scanner limitation, not silently
   as a pass.
+- Post-quantum TLS results describe the group negotiated with the scanner
+  (Go 1.27), not every browser or client. Post-quantum SSH results are the
+  server's advertised KEX list; no session key is derived or captured.
 - Cipher enumeration uses one connection per TLS 1.2 suite. Some servers rate-limit
   or behave differently under many handshakes.
 - Certificate Transparency log searches and AIA/CRL fetching are not performed;

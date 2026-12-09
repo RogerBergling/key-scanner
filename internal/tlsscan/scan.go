@@ -84,6 +84,12 @@ func Live(ctx context.Context, guard *netguard.Guard, raw string, timeout time.D
 	result.VerifiedBy = report.VerifiedBy
 	result.Findings = append(result.Findings, report.Findings...)
 
+	// Post-quantum posture of the negotiated TLS 1.3 key exchange. The
+	// certificate signature is reported separately because hybrid key exchange
+	// does not make the certificate itself quantum-safe.
+	result.Quantum = inspectQuantum(base, report.Leaf)
+	result.Findings = append(result.Findings, quantumFindings(result.Quantum)...)
+
 	hostnameOK := true
 	if len(base.PeerCertificates) > 0 {
 		if err := base.PeerCertificates[0].VerifyHostname(target.Host); err != nil {
@@ -317,6 +323,61 @@ func ocspFindings(info OCSPInfo, leaf *CertInfo) []model.Finding {
 	if leaf != nil && leaf.MustStaple && !info.Stapled {
 		out = append(out, finding("ocsp.must_staple", "OCSP", "Certificate requires must-staple but no response is stapled", "high", "fail",
 			"The TLS Feature extension commits the certificate to OCSP stapling.", "Fix stapling or reissue without must-staple."))
+	}
+	return out
+}
+
+func inspectQuantum(state *tls.ConnectionState, leaf *CertInfo) QuantumInfo {
+	var info QuantumInfo
+	if state != nil {
+		switch state.CurveID {
+		case tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024:
+			info.KeyExchange = state.CurveID.String()
+			info.KeyExchangeType = "hybrid post-quantum"
+			info.KeyExchangePQ = true
+		case tls.MLKEM1024:
+			info.KeyExchange = state.CurveID.String()
+			info.KeyExchangeType = "post-quantum"
+			info.KeyExchangePQ = true
+		case 0:
+			// TLS 1.2 RSA key exchange has no negotiated ECDHE group, and older
+			// peers may not report one. Leave the group empty rather than
+			// claiming a classical curve that was not used.
+		default:
+			info.KeyExchange = state.CurveID.String()
+			info.KeyExchangeType = "classical"
+		}
+	}
+	if leaf != nil {
+		info.Signature = leaf.SignatureAlg
+		info.SignaturePQ = isPQSignature(leaf.SignatureAlg) || isPQSignature(leaf.PublicKeyAlg)
+	}
+	return info
+}
+
+func isPQSignature(name string) bool {
+	upper := strings.ToUpper(name)
+	return strings.Contains(upper, "ML-DSA") || strings.Contains(upper, "SLH-DSA")
+}
+
+func quantumFindings(q QuantumInfo) []model.Finding {
+	var out []model.Finding
+	switch {
+	case q.KeyExchangePQ:
+		detail := q.KeyExchange + " is a post-quantum key agreement. Session keys resist harvest-now-decrypt-later attacks. Certificate signatures remain classical until the CA issues ML-DSA certificates."
+		if q.KeyExchangeType == "hybrid post-quantum" {
+			detail = q.KeyExchange + " is a hybrid key agreement: a classical curve combined with ML-KEM. Session keys resist harvest-now-decrypt-later attacks. Certificate signatures remain classical until the CA issues ML-DSA certificates."
+		}
+		out = append(out, finding("tls.pq_kex", "Quantum", "Post-quantum TLS key exchange negotiated", "info", "pass",
+			detail, ""))
+	case q.KeyExchange != "":
+		out = append(out, finding("tls.pq_kex_classical", "Quantum", "TLS key exchange is classical", "low", "warn",
+			"Negotiated group: "+q.KeyExchange+". No hybrid post-quantum group was negotiated, so recorded TLS traffic could be decrypted by a future quantum computer. Certificate signatures are a separate migration and also remain classical.",
+			"HAProxy built against OpenSSL 3.5+: add `ssl-default-bind-curves X25519MLKEM768:X25519:P-256` to the global section (or `curves X25519MLKEM768:X25519:P-256` on the bind line), run `haproxy -c -f /etc/haproxy/haproxy.cfg`, then reload. Verify with `openssl s_client -groups X25519MLKEM768 -connect example.com:443` and look for the negotiated group."))
+	default:
+		out = append(out, finding("tls.pq_kex_classical", "Quantum", "No post-quantum key exchange was negotiated", "low", "warn",
+			"The handshake did not report a hybrid post-quantum group. This usually means the endpoint does not offer TLS 1.3 hybrid key exchange, or the connection used a legacy TLS 1.2 key exchange.",
+			"Enable TLS 1.3 and a hybrid group on the TLS terminator. HAProxy built against OpenSSL 3.5+: `ssl-default-bind-curves X25519MLKEM768:X25519:P-256`. Rescan after reload."))
 	}
 	return out
 }

@@ -33,6 +33,22 @@
       <div class="card-head"><div><p class="eyebrow">verdict</p><h2>{{if eq .Scan.Status "ok"}}Completed{{else}}Scan error{{end}}</h2></div><span class="score-big">{{.Scan.Score}}<small>/100</small></span></div>
       <p class="summary">{{.Scan.Summary}}</p>
       {{if .Scan.Error}}<div class="alert">{{.Scan.Error}}</div>{{end}}
+      {{with .TLS}}
+      <div class="mini-grid quantum-grid">
+        <div class="mini"><span>Key exchange</span><b class="{{if .Quantum.KeyExchangePQ}}ok{{else}}warn{{end}}">{{if .Quantum.KeyExchange}}{{.Quantum.KeyExchange}}{{else}}not reported{{end}}</b></div>
+        <div class="mini"><span>PQ protection</span><b class="{{if .Quantum.KeyExchangePQ}}ok{{else}}warn{{end}}">{{if .Quantum.KeyExchangeType}}{{.Quantum.KeyExchangeType}}{{else}}unknown{{end}}</b></div>
+        <div class="mini"><span>Certificate signature</span><b class="{{if .Quantum.SignaturePQ}}ok{{end}}">{{if .Certificate}}{{.Certificate.SignatureAlg}}{{else}}—{{end}}{{if .Quantum.SignaturePQ}} · post-quantum{{else}} · classical{{end}}</b></div>
+      </div>
+      <p class="fine">Hybrid key exchange protects session traffic; certificate signatures remain classical until the CA issues ML-DSA certificates.</p>
+      {{end}}
+      {{with .SSHHost}}
+      <div class="mini-grid quantum-grid">
+        <div class="mini"><span>PQ key exchange</span><b class="{{if .Kex.PostQuantumKex}}ok{{else}}warn{{end}}">{{if .Kex.PostQuantumKex}}available{{else}}classical only{{end}}</b></div>
+        <div class="mini"><span>Hybrid KEX</span><b class="mono break">{{if .Kex.PostQuantumKex}}{{range $i, $a := .Kex.PostQuantumKex}}{{if $i}}, {{end}}{{$a}}{{end}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>Host-key signatures</span><b>classical</b></div>
+      </div>
+      <p class="fine">Hybrid SSH key exchange protects session traffic; Ed25519, ECDSA, and RSA host-key signatures remain classical until OpenSSH adds ML-DSA host keys.</p>
+      {{end}}
       {{template "findings" .Findings}}
     </section>
 
