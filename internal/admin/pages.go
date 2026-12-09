@@ -51,6 +51,152 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess *store.A
 }
 
 /* ------------------------------------------------------------------ */
+/* Admin internal scan                                                */
+/* ------------------------------------------------------------------ */
+
+type adminScanData struct {
+	baseData
+	TLSPorts       []int
+	SSHPorts       []int
+	TLSDefault     int
+	SSHDefault     int
+	SSHLiveEnabled bool
+	ScanError      string
+	ScanType       string
+	Target         string
+	Port           int
+}
+
+func firstPort(ports []int, fallback int) int {
+	if len(ports) > 0 {
+		return ports[0]
+	}
+	return fallback
+}
+
+func (s *Server) adminScanPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	s.render(w, "scan", adminScanData{
+		baseData:       s.base(r, sess, "scan", "New scan"),
+		TLSPorts:       s.cfg.TLSPorts,
+		SSHPorts:       s.cfg.SSHPorts,
+		TLSDefault:     firstPort(s.cfg.TLSPorts, 443),
+		SSHDefault:     firstPort(s.cfg.SSHPorts, 22),
+		SSHLiveEnabled: s.cfg.SSHLiveEnabled,
+		ScanType:       "tls",
+		Port:           firstPort(s.cfg.TLSPorts, 443),
+	})
+}
+
+func (s *Server) adminScanSubmit(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	kind := strings.TrimSpace(r.FormValue("type"))
+	target := strings.TrimSpace(r.FormValue("target"))
+	defaultPort := firstPort(s.cfg.TLSPorts, 443)
+	if kind == "ssh-host" || kind == "ssh" {
+		kind = "ssh-host"
+		defaultPort = firstPort(s.cfg.SSHPorts, 22)
+	} else if kind != "tls" {
+		kind = "tls"
+	}
+	port := atoiDefault(r.FormValue("port"), defaultPort)
+	scanTarget, err := netguard.WithPort(target, port)
+	if err != nil {
+		s.renderAdminScanError(w, r, sess, kind, target, port, err.Error())
+		return
+	}
+	if kind == "ssh-host" && !s.cfg.SSHLiveEnabled {
+		s.renderAdminScanError(w, r, sess, kind, target, port, "live SSH host scanning is disabled")
+		return
+	}
+	select {
+	case s.scanSem <- struct{}{}:
+		defer func() { <-s.scanSem }()
+	default:
+		s.renderAdminScanError(w, r, sess, kind, target, port, "the scanner is busy; try again in a few seconds")
+		return
+	}
+
+	start := time.Now()
+	var (
+		displayTarget string
+		grade         string
+		score         int
+		summary       string
+		findings      []model.Finding
+		result        any
+		duration      time.Duration
+	)
+	switch kind {
+	case "tls":
+		res, err := tlsscan.Live(r.Context(), s.tlsGuard, scanTarget, s.cfg.ScanTimeout)
+		if err != nil {
+			s.renderAdminScanError(w, r, sess, kind, target, port, err.Error())
+			return
+		}
+		displayTarget = res.Address
+		grade, score, summary = res.Grade, res.Score, res.Summary
+		findings, result, duration = res.Findings, res, time.Duration(res.DurationMS)*time.Millisecond
+	case "ssh-host":
+		res, err := sshscan.ScanHost(r.Context(), s.sshGuard, scanTarget, s.cfg.ScanTimeout)
+		if err != nil {
+			s.renderAdminScanError(w, r, sess, kind, target, port, err.Error())
+			return
+		}
+		displayTarget = res.Address
+		grade, score, summary = res.Grade, res.Score, res.Summary
+		findings, result, duration = res.Findings, res, time.Duration(res.DurationMS)*time.Millisecond
+	}
+	if displayTarget == "" {
+		displayTarget = scanTarget
+	}
+	if duration == 0 {
+		duration = time.Since(start)
+	}
+	findingsJSON, _ := json.Marshal(findings)
+	resultJSON, _ := json.Marshal(result)
+	sc := &model.Scan{
+		ID:           id.New("scan_"),
+		CreatedAt:    time.Now().UTC(),
+		Kind:         kind,
+		Target:       displayTarget,
+		ClientIP:     peerIP(r).String(),
+		ClientTag:    "admin",
+		UserAgent:    "key-scanner admin console",
+		Status:       "ok",
+		Grade:        grade,
+		Score:        score,
+		Summary:      truncate(summary, 2000),
+		FindingsJSON: string(findingsJSON),
+		ResultJSON:   string(resultJSON),
+		DurationMS:   duration.Milliseconds(),
+	}
+	if err := s.store.InsertScan(r.Context(), sc); err != nil {
+		s.renderAdminScanError(w, r, sess, kind, target, port, "could not store scan: "+err.Error())
+		return
+	}
+	s.audit(r, "admin_scan", kind+" "+displayTarget)
+	http.Redirect(w, r, "/scans/"+sc.ID, http.StatusSeeOther)
+}
+
+func (s *Server) renderAdminScanError(w http.ResponseWriter, r *http.Request, sess *store.AdminSession, kind, target string, port int, message string) {
+	s.render(w, "scan", adminScanData{
+		baseData:       s.base(r, sess, "scan", "New scan"),
+		TLSPorts:       s.cfg.TLSPorts,
+		SSHPorts:       s.cfg.SSHPorts,
+		TLSDefault:     firstPort(s.cfg.TLSPorts, 443),
+		SSHDefault:     firstPort(s.cfg.SSHPorts, 22),
+		SSHLiveEnabled: s.cfg.SSHLiveEnabled,
+		ScanError:      message,
+		ScanType:       kind,
+		Target:         target,
+		Port:           port,
+	})
+}
+
+/* ------------------------------------------------------------------ */
 /* Scans                                                              */
 /* ------------------------------------------------------------------ */
 

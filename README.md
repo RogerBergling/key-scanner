@@ -128,6 +128,20 @@ select-all control for the current page. The bulk bar can:
 The scan detail page has the same **Export JSON** and **Report** actions for one
 scan.
 
+### Admin-only internal scans
+
+**Admin → New scan** runs TLS or SSH host-key scans from the authenticated
+private listener. Unlike the public page, this form allows RFC1918, ULA, and
+loopback targets so you can audit internal services.
+
+- Link-local/metadata ranges, multicast, unspecified addresses, and ports
+  outside `TLS_SCAN_PORTS` / `SSH_SCAN_PORTS` remain blocked.
+- Admin scans bypass the public domain exclusion list intentionally.
+- Results are stored in **Scans** with client tag `admin` and an audit entry.
+- The public scanner continues to reject every non-public address.
+
+Keep the admin listener on loopback/VPN and treat this as a privileged action.
+
 ### Remediation
 
 Findings include a remediation field, and the public **Remediation** tab gives
@@ -157,9 +171,9 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | --- | --- |
 | ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) | ![Admin bulk scan actions](docs/screenshots/admin-scans.png) |
 
-| Remediation playbook |
-| --- |
-| ![Public remediation playbook](docs/screenshots/public-remediation.png) |
+| Remediation playbook | Admin-only internal scan |
+| --- | --- |
+| ![Public remediation playbook](docs/screenshots/public-remediation.png) | ![Admin internal scan](docs/screenshots/admin-scan.png) |
 
 ### Client telemetry (admin only)
 

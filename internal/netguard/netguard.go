@@ -78,6 +78,10 @@ type Guard struct {
 	// CheckHost runs after hostname normalization and before DNS resolution.
 	// It is used for the admin-managed domain exclusion list.
 	CheckHost func(context.Context, string) error
+	// AllowPrivate is only set by the authenticated admin scanner. It permits
+	// RFC1918, ULA, and loopback addresses, while still rejecting link-local
+	// metadata ranges, multicast, and other non-routable addresses.
+	AllowPrivate bool
 }
 
 // New creates a guard. The timeout applies to each outbound connection.
@@ -163,7 +167,7 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 
 	t := Target{Host: host, Port: port, Original: raw}
 	if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		if !Public(addr) {
+		if !g.allowedAddr(addr) {
 			return Target{}, ErrTargetNotPermitted
 		}
 		t.Host = addr.String()
@@ -198,7 +202,7 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 	seen := make(map[netip.Addr]struct{}, len(addrs))
 	for _, addr := range addrs {
 		addr = addr.Unmap()
-		if !Public(addr) {
+		if !g.allowedAddr(addr) {
 			return Target{}, ErrTargetNotPermitted
 		}
 		if _, ok := seen[addr]; ok {
@@ -215,7 +219,7 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 
 // DialIP dials one of the exact addresses that ParseTarget already vetted.
 func (g *Guard) DialIP(ctx context.Context, ip netip.Addr, port int) (net.Conn, error) {
-	if !Public(ip.Unmap()) {
+	if !g.allowedAddr(ip) {
 		return nil, ErrTargetNotPermitted
 	}
 	return g.Dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.Unmap().String(), strconv.Itoa(port)))
@@ -241,7 +245,7 @@ func (g *Guard) DialContext(ctx context.Context, network, address string) (net.C
 
 	var addrs []netip.Addr
 	if addr, err := netip.ParseAddr(host); err == nil {
-		if !Public(addr) {
+		if !g.allowedAddr(addr) {
 			return nil, ErrTargetNotPermitted
 		}
 		addrs = []netip.Addr{addr.Unmap()}
@@ -254,7 +258,7 @@ func (g *Guard) DialContext(ctx context.Context, network, address string) (net.C
 		}
 		for _, addr := range resolved {
 			addr = addr.Unmap()
-			if !Public(addr) {
+			if !g.allowedAddr(addr) {
 				return nil, ErrTargetNotPermitted
 			}
 			addrs = append(addrs, addr)
@@ -272,6 +276,14 @@ func (g *Guard) DialContext(ctx context.Context, network, address string) (net.C
 		last = err
 	}
 	return nil, last
+}
+
+func (g *Guard) allowedAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if g.AllowPrivate && (addr.IsPrivate() || addr.IsLoopback()) {
+		return true
+	}
+	return Public(addr)
 }
 
 // Public reports whether an address is a globally routable unicast address

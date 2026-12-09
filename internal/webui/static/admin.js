@@ -13,18 +13,32 @@
     });
   }
 
+  // Keep the admin scan port in step with the selected scan type.
+  const adminScanType = document.getElementById("scan-type");
+  const adminScanPort = document.getElementById("scan-port");
+  if (adminScanType && adminScanPort) {
+    adminScanType.addEventListener("change", () => {
+      const value = adminScanType.value === "ssh-host" ? adminScanType.dataset.sshDefault : adminScanType.dataset.tlsDefault;
+      if (value) adminScanPort.value = value;
+    });
+  }
+
   // Bulk scan selection and action guards.
   const bulkForm = document.getElementById("scan-bulk-form");
   if (bulkForm) {
     const selectAll = document.getElementById("scan-select-all");
     const boxes = Array.from(document.querySelectorAll(".scan-select"));
     const count = document.getElementById("scan-selected-count");
+    const selectAllBtn = document.getElementById("scan-select-all-btn");
     const update = () => {
       const selected = boxes.filter((b) => b.checked).length;
       if (count) count.textContent = selected + " selected";
       if (selectAll) {
         selectAll.checked = boxes.length > 0 && selected === boxes.length;
         selectAll.indeterminate = selected > 0 && selected < boxes.length;
+      }
+      if (selectAllBtn) {
+        selectAllBtn.textContent = boxes.length > 0 && selected === boxes.length ? "Clear selection" : "Select all";
       }
     };
     if (selectAll) {
@@ -34,6 +48,13 @@
       });
     }
     boxes.forEach((b) => b.addEventListener("change", update));
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener("click", () => {
+        const allSelected = boxes.length > 0 && boxes.every((b) => b.checked);
+        boxes.forEach((b) => { b.checked = !allSelected; });
+        update();
+      });
+    }
     update();
     bulkForm.addEventListener("submit", (ev) => {
       const selected = boxes.filter((b) => b.checked).length;

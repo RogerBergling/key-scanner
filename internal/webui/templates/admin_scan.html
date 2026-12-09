@@ -1,0 +1,42 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">privileged action</p>
+    <h1>New scan</h1>
+    <p class="sub">Run a live TLS or SSH host-key scan from the private admin listener. Unlike the public page, this form may target private RFC1918, ULA, and loopback addresses. Results are stored in the normal scan history with the <code>admin</code> client tag.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/scans">Scan history</a><a class="btn" href="/exclusions">Domains</a></div>
+</div>
+
+<div class="grid-2">
+  <form class="card form-card" method="post" action="/scan">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p class="card-title">Internal scan</p>
+    <label for="scan-type">Scan type</label>
+    <select id="scan-type" name="type" data-tls-default="{{.TLSDefault}}" data-ssh-default="{{.SSHDefault}}">
+      <option value="tls" {{if eq .ScanType "tls"}}selected{{end}}>Website TLS</option>
+      <option value="ssh-host" {{if eq .ScanType "ssh-host"}}selected{{end}} {{if not .SSHLiveEnabled}}disabled{{end}}>SSH host key</option>
+    </select>
+    <label for="scan-target">Hostname, IP, or URL</label>
+    <input id="scan-target" name="target" type="text" value="{{.Target}}" placeholder="192.168.10.11, internal.example, or https://10.0.0.5" autocomplete="off" required>
+    <label for="scan-port">Port</label>
+    <input id="scan-port" name="port" type="number" min="1" max="65535" value="{{.Port}}" inputmode="numeric" required>
+    <p class="hint">TLS ports: {{range $i, $p := .TLSPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. SSH ports: {{range $i, $p := .SSHPorts}}{{if $i}}, {{end}}{{$p}}{{end}}.</p>
+    <div class="form-actions"><button class="btn primary" type="submit">Run scan</button></div>
+    {{if .ScanError}}<div class="alert">{{.ScanError}}</div>{{end}}
+    <p class="notice">This is an authenticated admin action. The public scanner still rejects private, loopback, link-local, and metadata addresses. Keep the admin listener on loopback/VPN and do not share this session.</p>
+  </form>
+
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">scope</p><h2>What changes here</h2></div></div>
+    <ul class="check-list">
+      <li><span>Targets</span> RFC1918, ULA, and loopback addresses are allowed from the admin listener only.</li>
+      <li><span>Blocked</span> link-local/metadata ranges, multicast, unspecified addresses, and non-allowlisted ports remain blocked.</li>
+      <li><span>Domain policy</span> admin scans intentionally bypass the public domain exclusion list so you can audit an excluded internal namespace.</li>
+      <li><span>Storage</span> results appear in <strong>Scans</strong> with client tag <code>admin</code> and an audit entry.</li>
+      <li><span>Limit</span> the global admin scan concurrency and the normal admin request limit apply.</li>
+    </ul>
+    <p class="fine">Use this for systems you own or are explicitly authorized to test. Private-address scanning from an admin account is a deliberate privilege, not a public feature.</p>
+  </section>
+</div>
+{{end}}

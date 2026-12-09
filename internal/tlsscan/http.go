@@ -25,6 +25,7 @@ func ProbeHTTP(ctx context.Context, guard *netguard.Guard, target netguard.Targe
 	if target.Port == 443 {
 		httpGuard := netguard.New([]int{80, 443}, 8*time.Second)
 		httpGuard.Resolver = guard.Resolver
+		httpGuard.AllowPrivate = guard.AllowPrivate
 		httpResult, err := fetch(ctx, httpGuard, "http", target.Host, 80, target.Host, 8*time.Second)
 		if err != nil {
 			info.HTTPError = err.Error()
@@ -39,6 +40,7 @@ func ProbeHTTP(ctx context.Context, guard *netguard.Guard, target netguard.Targe
 
 	httpsGuard := netguard.New([]int{target.Port}, 10*time.Second)
 	httpsGuard.Resolver = guard.Resolver
+	httpsGuard.AllowPrivate = guard.AllowPrivate
 	httpsResult, err := fetch(ctx, httpsGuard, "https", target.Host, target.Port, target.Host, 10*time.Second)
 	if err != nil {
 		info.Error = err.Error()

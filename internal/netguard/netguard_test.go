@@ -152,3 +152,26 @@ func TestWithPort(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowPrivateOnlyWhenExplicitlyEnabled(t *testing.T) {
+	g := New([]int{443}, 5*time.Second)
+	for _, raw := range []string{"127.0.0.1", "192.168.10.11", "10.0.0.5", "::1"} {
+		if _, err := g.ParseTarget(context.Background(), raw, 443); err == nil {
+			t.Fatalf("public guard unexpectedly allowed %s", raw)
+		}
+	}
+	g.AllowPrivate = true
+	for _, raw := range []string{"127.0.0.1", "192.168.10.11", "10.0.0.5", "::1"} {
+		target, err := g.ParseTarget(context.Background(), raw, 443)
+		if err != nil {
+			t.Fatalf("admin guard should allow %s: %v", raw, err)
+		}
+		if len(target.IPs) != 1 {
+			t.Fatalf("unexpected target for %s: %+v", raw, target)
+		}
+	}
+	// Metadata/link-local ranges stay blocked even for the admin guard.
+	if _, err := g.ParseTarget(context.Background(), "169.254.169.254", 443); err == nil {
+		t.Fatal("admin guard must not allow link-local metadata")
+	}
+}

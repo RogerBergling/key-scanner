@@ -42,6 +42,7 @@ func run() error {
 		return err
 	}
 	webui.Version = version
+	webui.AssetVersion = version + "-" + commit
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
 	st, err := store.Open(cfg.DBPath)

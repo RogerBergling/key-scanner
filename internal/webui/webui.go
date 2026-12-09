@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -18,6 +19,9 @@ var content embed.FS
 
 // Version is injected by main at startup.
 var Version = "dev"
+
+// AssetVersion busts browser caches when the binary changes.
+var AssetVersion = "dev"
 
 // Funcs are shared by all templates.
 var Funcs = template.FuncMap{
@@ -147,8 +151,11 @@ var Funcs = template.FuncMap{
 	},
 	"urlquery": func(s string) string { return template.URLQueryEscaper(s) },
 	"grades":   func() []string { return []string{"A+", "A", "B", "C", "D", "E", "F"} },
-	"inc":      func(i int) int { return i + 1 },
-	"dec":      func(i int) int { return i - 1 },
+	"asset": func(name string) string {
+		return "/static/" + name + "?v=" + url.QueryEscape(AssetVersion)
+	},
+	"inc": func(i int) int { return i + 1 },
+	"dec": func(i int) int { return i - 1 },
 }
 
 // PublicIndex is the parsed public page.
@@ -170,7 +177,7 @@ func LoginTemplate() (*template.Template, error) {
 // keyed by page name.
 func AdminTemplates() (map[string]*template.Template, error) {
 	pages := []string{
-		"dashboard", "scans", "scan_detail", "traffic", "traffic_detail", "clients",
+		"dashboard", "scan", "scans", "scan_detail", "traffic", "traffic_detail", "clients",
 		"blocklist", "exclusions", "security", "audit", "purge", "error",
 	}
 	out := map[string]*template.Template{}

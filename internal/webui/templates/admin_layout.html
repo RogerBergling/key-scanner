@@ -7,10 +7,10 @@
   <meta name="color-scheme" content="dark">
   <meta name="csrf-token" content="{{.CSRF}}">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/admin.css">
-  <script src="/static/admin.js" defer></script>
-  <script src="/static/passkeys.js" defer></script>
+  <link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{asset "admin.css"}}">
+  <script src="{{asset "admin.js"}}" defer></script>
+  <script src="{{asset "passkeys.js"}}" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -22,6 +22,7 @@
       </a>
       <nav class="nav" aria-label="Admin sections">
         <a href="/" class="{{if eq .Active "dashboard"}}active{{end}}"><span class="nav-icon">◇</span>Dashboard</a>
+        <a href="/scan" class="{{if eq .Active "scan"}}active{{end}}"><span class="nav-icon">＋</span>New scan</a>
         <a href="/scans" class="{{if eq .Active "scans"}}active{{end}}"><span class="nav-icon">⌁</span>Scans</a>
         <a href="/traffic" class="{{if eq .Active "traffic"}}active{{end}}"><span class="nav-icon">≡</span>Traffic</a>
         <a href="/clients" class="{{if eq .Active "clients"}}active{{end}}"><span class="nav-icon">◉</span>Clients</a>

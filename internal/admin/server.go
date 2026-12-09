@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/RogerBergling/key-scanner/internal/config"
+	"github.com/RogerBergling/key-scanner/internal/netguard"
 	"github.com/RogerBergling/key-scanner/internal/ratelimit"
 	"github.com/RogerBergling/key-scanner/internal/store"
 	"github.com/RogerBergling/key-scanner/internal/webui"
@@ -46,6 +47,9 @@ type Server struct {
 	login      *ratelimit.Login
 	waLimit    *ratelimit.Limiter
 	rateLimit  *ratelimit.Limiter
+	tlsGuard   *netguard.Guard
+	sshGuard   *netguard.Guard
+	scanSem    chan struct{}
 	version    string
 	started    time.Time
 }
@@ -64,6 +68,10 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 	if err != nil {
 		return nil, err
 	}
+	concurrency := cfg.ScanMaxConcurrent
+	if concurrency < 1 {
+		concurrency = 4
+	}
 	s := &Server{
 		cfg:        cfg,
 		store:      st,
@@ -75,9 +83,16 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 		login:      ratelimit.NewLogin(cfg.AdminLoginMaxFailed, cfg.AdminLoginWindow),
 		waLimit:    ratelimit.New(60, 5*time.Minute),
 		rateLimit:  ratelimit.New(600, time.Minute),
+		tlsGuard:   netguard.New(cfg.TLSPorts, cfg.ScanTimeout),
+		sshGuard:   netguard.New(cfg.SSHPorts, cfg.ScanTimeout),
+		scanSem:    make(chan struct{}, concurrency),
 		version:    version,
 		started:    time.Now(),
 	}
+	// Admin scans are privileged: private and loopback targets are allowed.
+	// The public listener keeps public-only guards and domain exclusions.
+	s.tlsGuard.AllowPrivate = true
+	s.sshGuard.AllowPrivate = true
 	s.routes()
 	return s, nil
 }
@@ -98,6 +113,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /passkey/{id}/delete", s.withSession(s.passkeyDelete))
 
 	s.mux.HandleFunc("GET /{$}", s.withSession(s.dashboard))
+	s.mux.HandleFunc("GET /scan", s.withSession(s.adminScanPage))
+	s.mux.HandleFunc("POST /scan", s.withSession(s.adminScanSubmit))
 	s.mux.HandleFunc("GET /scans", s.withSession(s.scansPage))
 	s.mux.HandleFunc("POST /scans/bulk", s.withSession(s.scansBulk))
 	s.mux.HandleFunc("GET /scans/{id}", s.withSession(s.scanDetail))

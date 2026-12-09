@@ -79,6 +79,12 @@ safe to expose through a TLS reverse proxy.
 
 ### Admin listener
 
+- **Privileged internal scans.** The authenticated **New scan** page may target
+  RFC1918, ULA, and loopback addresses. This is deliberately different from the
+  public listener. Link-local/metadata ranges, multicast, unspecified addresses,
+  and non-allowlisted ports stay blocked. Protect the admin session accordingly;
+  a compromised admin session has internal network reach equivalent to the
+  scanner host.
 - **Network boundary.** The listener is bound to `127.0.0.1` by default and
   published on host loopback by Compose. It also enforces a socket-peer CIDR
   allowlist. `X-Forwarded-For` is never trusted for this decision.
