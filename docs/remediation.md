@@ -169,9 +169,20 @@ Add `preload` only when every subdomain is HTTPS-ready. A CSP that breaks the
 application is worse than a missing CSP; test in report-only mode first if your
 stack supports it.
 
-### OCSP stapling
+### OCSP stapling / Let's Encrypt
 
-HAProxy cannot enable OCSP update on a `bind` line. On HAProxy 2.8+, use a
+If the certificate contains **no OCSP responder URL**, stapling is not
+applicable. Let's Encrypt ended its OCSP service on 6 August 2025 and now
+publishes revocation only through CRLs; this is not a missing server setting.
+The scanner marks this case as an informational pass. Verify an empty OCSP URI:
+
+```bash
+openssl s_client -connect example.com:443 -servername example.com </dev/null 2>/dev/null |
+  openssl x509 -noout -ocsp_uri
+```
+
+For certificate authorities that still provide OCSP, HAProxy cannot enable OCSP
+update on a `bind` line. On HAProxy 2.8+, use a
 `crt-list` entry:
 ```text
 # /etc/haproxy/certs/site.list

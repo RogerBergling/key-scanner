@@ -142,6 +142,23 @@ loopback targets so you can audit internal services.
 
 Keep the admin listener on loopback/VPN and treat this as a privileged action.
 
+### OCSP and Let's Encrypt
+
+If a certificate has no OCSP responder URL, key-scanner reports **OCSP stapling is
+not applicable** as a passing informational finding rather than warning about a
+missing staple. Let's Encrypt shut down its OCSP service on 6 August 2025 and
+publishes revocation only through CRLs; see the
+[official announcement](https://letsencrypt.org/2025/08/06/ocsp-service-has-reached-end-of-life).
+
+Verify a certificate's OCSP URL locally:
+
+```bash
+openssl s_client -connect example.com:443 -servername example.com </dev/null 2>/dev/null |
+  openssl x509 -noout -ocsp_uri
+```
+
+An empty result means stapling is not applicable.
+
 ### Remediation
 
 Findings include a remediation field, and the public **Remediation** tab gives

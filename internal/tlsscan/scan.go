@@ -287,6 +287,16 @@ func ocspStatus(s int) string {
 
 func ocspFindings(info OCSPInfo, leaf *CertInfo) []model.Finding {
 	var out []model.Finding
+	if leaf != nil && len(leaf.OCSPServers) == 0 {
+		out = append(out, finding("ocsp.not_applicable", "OCSP", "OCSP stapling is not applicable", "info", "pass",
+			"The certificate contains no OCSP responder URL. Let's Encrypt ended its OCSP service on 6 August 2025 and now publishes revocation information only through CRLs, so stapling is not possible or required for these certificates. This is a CA policy change, not a missing server header.",
+			"No action required. Keep certificate lifetimes short and monitor Certificate Transparency and the CA's CRL; rescan after renewal. Reference: https://letsencrypt.org/2025/08/06/ocsp-service-has-reached-end-of-life"))
+		if leaf.MustStaple && !info.Stapled {
+			out = append(out, finding("ocsp.must_staple", "OCSP", "Certificate requires must-staple but has no OCSP URL", "high", "fail",
+				"The certificate has the TLS Feature must-staple extension but no OCSP responder URL, so clients cannot receive a staple.", "Reissue without must-staple or from a CA that provides OCSP."))
+		}
+		return out
+	}
 	if info.Stapled {
 		switch info.Status {
 		case "good":

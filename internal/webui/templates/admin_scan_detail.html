@@ -43,7 +43,7 @@
         <div class="mini"><span>Trusted</span><b class="{{if .Trusted}}ok{{else}}bad{{end}}">{{yesno .Trusted}}</b></div>
         <div class="mini"><span>Verified root</span><b class="break">{{if .VerifiedBy}}{{.VerifiedBy}}{{else}}—{{end}}</b></div>
         <div class="mini"><span>ALPN</span><b>{{if .ALPN}}{{.ALPN}}{{else}}—{{end}}</b></div>
-        <div class="mini"><span>OCSP</span><b>{{if .OCSP.Stapled}}{{.OCSP.Status}}{{else}}not stapled{{end}}</b></div>
+        <div class="mini"><span>OCSP</span><b>{{if .OCSP.Stapled}}{{.OCSP.Status}}{{else if .Certificate}}{{if .Certificate.OCSPServers}}not stapled{{else}}not applicable{{end}}{{else}}not stapled{{end}}</b></div>
         <div class="mini"><span>Duration</span><b>{{durationMS .DurationMS}}</b></div>
         <div class="mini"><span>IPs</span><b class="mono break">{{range $i, $ip := .IPs}}{{if $i}}, {{end}}{{$ip}}{{end}}</b></div>
       </div>

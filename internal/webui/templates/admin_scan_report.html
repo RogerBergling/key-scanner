@@ -86,7 +86,8 @@
       <tr><td>HSTS missing/short</td><td>HAProxy: <code>http-response set-header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"</code> only when all subdomains are HTTPS.</td></tr>
       <tr><td>HTTP → HTTPS missing</td><td>HAProxy frontend on port 80: <code>http-request redirect scheme https code 308</code>.</td></tr>
       <tr><td>CSP / frame / nosniff / referrer / permissions headers</td><td>Set them in HAProxy with <code>http-response set-header</code>; match CSP to the application.</td></tr>
-      <tr><td>OCSP not stapled</td><td>HAProxy 2.8+: use a crt-list entry with <code>[ocsp-update on]</code> (not a bind option). HAProxy 3.0+: <code>ocsp-update.mode on</code>. Older versions: deploy hook and reload; verify after renewal.</td></tr>
+      <tr><td>OCSP not applicable</td><td>If the certificate has no OCSP responder URL (for example, Let's Encrypt after 6 August 2025), stapling is not applicable and no action is required.</td></tr>
+      <tr><td>OCSP not stapled (CA provides OCSP)</td><td>HAProxy 2.8+: use a crt-list entry with <code>[ocsp-update on]</code> (not a bind option). HAProxy 3.0+: <code>ocsp-update.mode on</code>. Older versions: deploy hook and reload; verify after renewal.</td></tr>
     </tbody>
   </table>
 

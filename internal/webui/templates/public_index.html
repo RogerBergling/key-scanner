@@ -390,7 +390,8 @@ frontend fe_https
                 <tr><td>HSTS missing/short</td><td>Set a long HSTS header over HTTPS; add <code>includeSubDomains; preload</code> only when every subdomain is HTTPS.</td></tr>
                 <tr><td>HTTP → HTTPS missing</td><td>Redirect on the port-80 frontend with 308.</td></tr>
                 <tr><td>CSP/frame/nosniff/referrer/permissions</td><td>Set the headers in HAProxy and tailor CSP to the application.</td></tr>
-                <tr><td>OCSP not stapled</td><td>HAProxy 2.8+ requires a <code>crt-list</code> entry with <code>[ocsp-update on]</code> (not a <code>bind</code> option); HAProxy 3.0+ can use <code>ocsp-update.mode on</code> globally. Older versions need a deploy hook. Verify after renewal.</td></tr>
+                <tr><td>OCSP not applicable</td><td>If the certificate has no OCSP responder URL (for example, Let's Encrypt after 6 August 2025), stapling is not applicable and no action is required. Verify with <code>openssl x509 -noout -ocsp_uri</code>.</td></tr>
+                <tr><td>OCSP not stapled (CA provides OCSP)</td><td>HAProxy 2.8+ requires a <code>crt-list</code> entry with <code>[ocsp-update on]</code> (not a <code>bind</code> option); HAProxy 3.0+ can use <code>ocsp-update.mode on</code> globally. Older versions need a deploy hook. Verify after renewal.</td></tr>
               </tbody>
             </table>
           </div>

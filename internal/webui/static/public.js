@@ -321,7 +321,10 @@
         stat("HTTP → HTTPS", http.redirect_to_https ? "yes" : "no", http.redirect_to_https ? "ok" : "warn"),
         stat("HTTPS status", http.https_status || "—"),
         stat("HSTS", hsts.present ? "max-age=" + hsts.max_age : "missing", hsts.present ? "ok" : "warn"),
-        stat("OCSP", data.ocsp && data.ocsp.stapled ? (data.ocsp.status || "stapled") : "not stapled", data.ocsp && data.ocsp.stapled ? "ok" : "warn")
+        stat("OCSP",
+          data.ocsp && data.ocsp.stapled ? (data.ocsp.status || "stapled") :
+            ((cert.ocsp_servers || []).length ? "not stapled" : "not applicable"),
+          data.ocsp && data.ocsp.stapled ? "ok" : ((cert.ocsp_servers || []).length ? "warn" : ""))
       );
       const headerRows = Object.entries(http.headers || {}).map(([k, v]) => [k, v]);
       const parts = [httpCards];

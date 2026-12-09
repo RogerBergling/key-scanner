@@ -131,3 +131,17 @@ func hasFinding(findings []model.Finding, id string) bool {
 	}
 	return false
 }
+
+func TestOCSPNotApplicableWithoutResponderURL(t *testing.T) {
+	f := ocspFindings(OCSPInfo{}, &CertInfo{})
+	if !hasFinding(f, "ocsp.not_applicable") {
+		t.Fatal("expected ocsp.not_applicable when the certificate has no OCSP URL")
+	}
+	if hasFinding(f, "ocsp.missing") {
+		t.Fatal("must not warn about missing stapling when OCSP is not applicable")
+	}
+	f = ocspFindings(OCSPInfo{}, &CertInfo{OCSPServers: []string{"http://ocsp.example.test"}})
+	if !hasFinding(f, "ocsp.missing") {
+		t.Fatal("expected ocsp.missing when an OCSP URL exists but no staple was sent")
+	}
+}
