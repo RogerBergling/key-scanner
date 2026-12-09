@@ -81,9 +81,35 @@ Paste mode grades a PEM/DER chain without any outbound connection.
   browser fingerprint report, scan link, and one-click block.
 - Clients aggregation by IP, blocklist, audit log, retention/purge controls,
   Prometheus metrics.
+- **Domain exclusions:** admin-editable exact and wildcard patterns, checked
+  before DNS resolution. IP-based abuse blocking remains separate.
 - Password login plus optional WebAuthn passkeys. **Multiple RP domains are
   supported**: each hostname can have its own RP ID and origins, and passkeys
   are scoped to the RP ID where they were enrolled.
+
+### Domain exclusions
+
+The admin **Domains** page lets you block live scan targets by hostname without
+reaching DNS:
+
+| Pattern | Matches |
+| --- | --- |
+| `bergling.internal` | `bergling.internal`, `kali.bergling.internal`, deeper subdomains |
+| `*.bergling.internal` | subdomains only, not the apex |
+| `ssh.bergling.net` | the exact host and its subdomains |
+
+Matching is case-insensitive and IDNA-aware. The check runs **before DNS
+resolution**, so an excluded hostname cannot be used to discover or scan the
+address behind it. The public error is deliberately generic:
+`target is not permitted by the scanner policy`.
+
+Domain exclusions apply to **live website TLS and SSH host-key scans**. Offline
+certificate/CSR analysis and conversion are not affected because they make no
+outbound connection. IP addresses belong in the separate **Blocklist**, not the
+domain list.
+
+Domain exclusions are stored in SQLite and edited at runtime; there is no
+`.env` list to keep in sync.
 
 ## Screenshots
 
@@ -98,6 +124,10 @@ Paste mode grades a PEM/DER chain without any outbound connection.
 | Login | Security and passkeys |
 | --- | --- |
 | ![Admin login](docs/screenshots/admin-login.png) | ![Admin security](docs/screenshots/admin-security.png) |
+
+| Domain exclusions |
+| --- |
+| ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) |
 
 ### Client telemetry (admin only)
 
@@ -526,6 +556,9 @@ the annotated set. Important values:
 | `SCAN_RATE_PER_HOUR` | `20` | Per-client-IP live scan limit. |
 | `SCAN_MAX_CONCURRENT` | `4` | Global concurrent live scans. |
 | `PUBLIC_RATE_PER_MINUTE` | `240` | Public page/API requests per client IP per minute. |
+
+Domain exclusions are not an environment variable. Add and remove them in the
+admin **Domains** page; they are stored in SQLite and applied before DNS.
 | `MAX_BODY_BYTES` | `2097152` | Public API body limit (2 MiB; certificates are small). |
 | `MAX_ADMIN_BODY_BYTES` | `1048576` | Admin form body limit. |
 | `CLIENT_CAPTURE_HEADERS` | `true` | Store request headers for abuse investigation. |
@@ -569,6 +602,9 @@ fallback. Passkeys require HTTPS (or localhost).
   documentation, benchmark, and unspecified ranges are rejected.
 - **Port allowlist.** Only ports in `TLS_SCAN_PORTS` / `SSH_SCAN_PORTS` are
   reachable. Arbitrary port scanning is not possible.
+- **Domain exclusions.** Admin-managed exact/wildcard patterns are checked
+  before DNS resolution. Excluded hostnames cannot be used to discover or scan
+  their resolved addresses, and the public error does not disclose the address.
 - **Timeouts and concurrency.** Every outbound connection has a deadline;
   the overall scan is capped by `SCAN_TIMEOUT`; live scans are limited globally
   and per client IP. All public page/API requests are also limited per client IP

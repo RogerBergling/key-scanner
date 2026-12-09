@@ -1,0 +1,65 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">target policy</p>
+    <h1>Domain exclusions</h1>
+    <p class="sub">Domains on this list are rejected as live TLS and SSH scan targets before DNS resolution. This is useful for internal namespaces, your own infrastructure, and domains you never want the public scanner to touch.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/blocklist">IP blocklist</a><a class="btn" href="/scans">Scans</a></div>
+</div>
+
+<div class="grid-2">
+  <form class="card form-card" method="post" action="/exclusions">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p class="card-title">Exclude a domain</p>
+    <label for="pattern">Domain pattern</label>
+    <input id="pattern" name="pattern" type="text" placeholder="example.com or *.example.com" autocomplete="off" required>
+    <label for="note">Note</label>
+    <input id="note" name="note" type="text" placeholder="Why should this domain never be scanned?" maxlength="500">
+    <div class="form-actions"><button class="btn primary" type="submit">Exclude domain</button></div>
+    <p class="notice"><code>example.com</code> matches the domain and every subdomain. <code>*.example.com</code> matches subdomains only. Matching is case-insensitive and IDNA-aware. IP addresses belong in the IP blocklist.</p>
+    <p class="fine">This policy is enforced before DNS resolution. An excluded hostname cannot be used to discover or scan the address behind it.</p>
+  </form>
+
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">active policy</p><h2>Excluded domains</h2></div><span class="quiet">{{len .Exclusions}}</span></div>
+    {{if .Exclusions}}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Pattern</th><th>Note</th><th>Added</th><th></th></tr></thead>
+        <tbody>
+          {{range .Exclusions}}
+          <tr>
+            <td class="mono break">{{.Pattern}}</td>
+            <td class="break">{{.Note}}</td>
+            <td class="quiet">{{fmtTimeShort .CreatedAt}}</td>
+            <td>
+              <form method="post" action="/exclusions/{{.ID}}/delete" data-confirm="Remove this domain exclusion?">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <button class="btn small" type="submit">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}<p class="empty">No domain exclusions configured.</p>{{end}}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><div><p class="eyebrow">examples</p><h2>Typical entries</h2></div></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pattern</th><th>Blocks</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">bergling.internal</td><td><code>bergling.internal</code>, <code>kali.bergling.internal</code>, and deeper subdomains</td></tr>
+        <tr><td class="mono">*.bergling.internal</td><td>subdomains only, not the apex</td></tr>
+        <tr><td class="mono">ssh.bergling.net</td><td>the exact host and its subdomains</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="fine">Exclusions apply to live website TLS and SSH host-key scans. Offline certificate/CSR analysis is not blocked because it makes no outbound connection. IP-based abuse blocking remains on the <a href="/blocklist">Blocklist</a> page.</p>
+</section>
+{{end}}

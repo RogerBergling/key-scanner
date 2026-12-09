@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/RogerBergling/key-scanner/internal/certtool"
+	"github.com/RogerBergling/key-scanner/internal/domainfilter"
 	"github.com/RogerBergling/key-scanner/internal/id"
 	"github.com/RogerBergling/key-scanner/internal/model"
 	"github.com/RogerBergling/key-scanner/internal/netguard"
@@ -409,6 +410,59 @@ func (s *Server) blocklistDelete(w http.ResponseWriter, r *http.Request, sess *s
 	}
 	s.audit(r, "block_delete", "removed "+id)
 	http.Redirect(w, r, "/blocklist?msg=unblocked", http.StatusSeeOther)
+}
+
+/* ------------------------------------------------------------------ */
+/* Domain exclusions                                                  */
+/* ------------------------------------------------------------------ */
+
+type domainExclusionsData struct {
+	baseData
+	Exclusions []model.DomainExclusion
+}
+
+func (s *Server) domainExclusionsPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	exclusions, err := s.store.ListDomainExclusions(r.Context())
+	if err != nil {
+		http.Error(w, "domain exclusions unavailable", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "exclusions", domainExclusionsData{
+		baseData:   s.base(r, sess, "exclusions", "Domain exclusions"),
+		Exclusions: exclusions,
+	})
+}
+
+func (s *Server) domainExclusionAdd(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	pattern, err := domainfilter.NormalizePattern(r.FormValue("pattern"))
+	if err != nil {
+		http.Redirect(w, r, "/exclusions?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	note := truncate(strings.TrimSpace(r.FormValue("note")), 500)
+	if note == "" {
+		note = "manual domain exclusion"
+	}
+	if err := s.store.AddDomainExclusion(r.Context(), id.New("dom_"), pattern, note); err != nil {
+		http.Redirect(w, r, "/exclusions?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "domain_exclusion_add", "excluded "+pattern+": "+note)
+	http.Redirect(w, r, "/exclusions?msg=domain-added", http.StatusSeeOther)
+}
+
+func (s *Server) domainExclusionDelete(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteDomainExclusion(r.Context(), id); err != nil {
+		http.Redirect(w, r, "/exclusions?err=notfound", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "domain_exclusion_delete", "removed "+id)
+	http.Redirect(w, r, "/exclusions?msg=domain-removed", http.StatusSeeOther)
 }
 
 /* ------------------------------------------------------------------ */

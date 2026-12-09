@@ -104,6 +104,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /blocklist", s.withSession(s.blocklistPage))
 	s.mux.HandleFunc("POST /blocklist", s.withSession(s.blocklistAdd))
 	s.mux.HandleFunc("POST /blocklist/{id}/delete", s.withSession(s.blocklistDelete))
+	s.mux.HandleFunc("GET /exclusions", s.withSession(s.domainExclusionsPage))
+	s.mux.HandleFunc("POST /exclusions", s.withSession(s.domainExclusionAdd))
+	s.mux.HandleFunc("POST /exclusions/{id}/delete", s.withSession(s.domainExclusionDelete))
 	s.mux.HandleFunc("GET /security", s.withSession(s.securityPage))
 	s.mux.HandleFunc("GET /audit", s.withSession(s.auditPage))
 	s.mux.HandleFunc("GET /purge", s.withSession(s.purgePage))
@@ -522,6 +525,10 @@ func flashMessage(r *http.Request) string {
 		return "Passkey added."
 	case "passkey-removed":
 		return "Passkey removed."
+	case "domain-added":
+		return "Domain exclusion added."
+	case "domain-removed":
+		return "Domain exclusion removed."
 	case "purged":
 		return "Data purged."
 	case "logged-out":

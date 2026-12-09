@@ -75,6 +75,9 @@ type Guard struct {
 	AllowedPorts map[int]struct{}
 	Resolver     *net.Resolver
 	Dialer       net.Dialer
+	// CheckHost runs after hostname normalization and before DNS resolution.
+	// It is used for the admin-managed domain exclusion list.
+	CheckHost func(context.Context, string) error
 }
 
 // New creates a guard. The timeout applies to each outbound connection.
@@ -146,6 +149,11 @@ func (g *Guard) ParseTarget(ctx context.Context, raw string, defaultPort int) (T
 		return Target{}, errors.New("hostname contains invalid characters")
 	}
 	t.Host = ascii
+	if g.CheckHost != nil {
+		if err := g.CheckHost(ctx, ascii); err != nil {
+			return Target{}, err
+		}
+	}
 
 	lookupCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

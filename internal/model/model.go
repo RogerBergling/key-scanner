@@ -84,6 +84,15 @@ type Passkey struct {
 	LastUsedAt     time.Time `json:"last_used_at"`
 }
 
+// DomainExclusion is an admin-managed domain pattern denied as a live scan
+// target. It is matched before DNS resolution.
+type DomainExclusion struct {
+	ID        string    `json:"id"`
+	Pattern   string    `json:"pattern"`
+	Note      string    `json:"note"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // Block is an IP or CIDR denied access to the public scanner.
 type Block struct {
 	ID        string    `json:"id"`

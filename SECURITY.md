@@ -51,6 +51,11 @@ safe to expose through a TLS reverse proxy.
   the connection is dialed by literal IP so DNS rebinding cannot redirect it.
   Loopback, RFC1918, link-local, CGNAT, multicast, documentation, benchmark, and
   unspecified ranges are rejected. Only allowlisted ports are reachable.
+- **Domain exclusions.** Admin-managed exact/wildcard domain patterns are
+  checked after hostname normalization and before DNS resolution. Excluded
+  hostnames cannot be used to discover or scan their resolved addresses. The
+  public error is generic and never includes the resolved IP. IP blocking is a
+  separate control and does not replace this policy.
 - **Redirects.** The HTTPS header probe follows at most three redirects, only to
   the same hostname, only to allowlisted ports. Cross-host redirects stop.
 - **Resource abuse.** Live scans are rate-limited per client IP and globally
@@ -86,8 +91,8 @@ safe to expose through a TLS reverse proxy.
 - **Rendering.** All captured values are untrusted and HTML-escaped by
   `html/template`. No captured script executes in the admin UI. The admin CSP
   forbids inline script.
-- **Audit.** Login, logout, failed login, scan metadata/deletion, blocks,
-  passkeys, and purge operations are recorded. Audit entries are not tamper-proof
+- **Audit.** Login, logout, failed login, scan metadata/deletion, IP blocks,
+  domain exclusions, passkeys, and purge operations are recorded. Audit entries are not tamper-proof
   against a local root attacker; ship them off-host if that matters.
 - **Data at rest.** SQLite file mode `0600`, directory `0700`. Disk encryption,
   volume permissions, and backups are the operator's responsibility.

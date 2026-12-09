@@ -166,7 +166,7 @@ func LoginTemplate() (*template.Template, error) {
 func AdminTemplates() (map[string]*template.Template, error) {
 	pages := []string{
 		"dashboard", "scans", "scan_detail", "traffic", "traffic_detail", "clients",
-		"blocklist", "security", "audit", "purge", "error",
+		"blocklist", "exclusions", "security", "audit", "purge", "error",
 	}
 	out := map[string]*template.Template{}
 	for _, page := range pages {

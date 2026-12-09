@@ -215,6 +215,24 @@ func TestPublicRequestRateLimit(t *testing.T) {
 	}
 }
 
+func TestPublicDomainExclusion(t *testing.T) {
+	_, st, ts := publicServer(t)
+	if err := st.AddDomainExclusion(t.Context(), "dom_test", "example.com", "policy"); err != nil {
+		t.Fatal(err)
+	}
+	res, data := postJSON(t, ts, "/api/tls", map[string]string{"mode": "live", "target": "www.example.com"}, true)
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("excluded target status %d: %s", res.StatusCode, data)
+	}
+	if !strings.Contains(strings.ToLower(string(data)), "not permitted") {
+		t.Fatalf("expected generic exclusion error, got %s", data)
+	}
+	scans, _, _ := st.ListScans(t.Context(), store.ScanFilter{Kind: "tls"})
+	if len(scans) != 1 || scans[0].Error == "" {
+		t.Fatalf("expected one stored exclusion error, got %+v", scans)
+	}
+}
+
 func TestPublicBlocklist(t *testing.T) {
 	_, st, ts := publicServer(t)
 	if err := st.AddBlock(t.Context(), "blk_test", "127.0.0.1/32", "test"); err != nil {

@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -203,5 +204,76 @@ func TestPurgeRemovesRecoverableContent(t *testing.T) {
 	}
 	if bytes.Contains(data, []byte(marker)) {
 		t.Fatal("purged marker is still recoverable from the database file")
+	}
+}
+
+func TestDomainExclusions(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	if err := st.AddDomainExclusion(ctx, "dom_1", "Example.COM", "internal namespace"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddDomainExclusion(ctx, "dom_2", "*.wild.example", "wildcard"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.ListDomainExclusions(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list exclusions: %+v %v", list, err)
+	}
+	for _, host := range []string{"example.com", "kali.example.com", "deep.kali.example.com"} {
+		excluded, err := st.DomainExcluded(ctx, host)
+		if err != nil || !excluded {
+			t.Errorf("expected %s excluded: %v %v", host, excluded, err)
+		}
+	}
+	for _, host := range []string{"notexample.com", "example.com.evil", "example.org"} {
+		excluded, err := st.DomainExcluded(ctx, host)
+		if err != nil || excluded {
+			t.Errorf("expected %s not excluded: %v %v", host, excluded, err)
+		}
+	}
+	if excluded, _ := st.DomainExcluded(ctx, "wild.example"); excluded {
+		t.Error("wildcard pattern should not match the apex")
+	}
+	if excluded, _ := st.DomainExcluded(ctx, "a.wild.example"); !excluded {
+		t.Error("wildcard pattern should match a subdomain")
+	}
+	if err := st.AddDomainExclusion(ctx, "dom_bad", "192.168.10.11", "not a domain"); err == nil {
+		t.Fatal("IP pattern should be rejected")
+	}
+	if err := st.DeleteDomainExclusion(ctx, "dom_1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteDomainExclusion(ctx, "dom_1"); !IsNotFound(err) {
+		t.Fatalf("expected not found, got %v", err)
+	}
+}
+
+func TestMigrationFromVersion1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v1.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate v1: %v", err)
+	}
+	defer st.Close()
+	var version int
+	if err := st.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 2 {
+		t.Fatalf("expected schema version 2, got %d", version)
+	}
+	if _, err := st.ListDomainExclusions(context.Background()); err != nil {
+		t.Fatalf("domain table missing after migration: %v", err)
 	}
 }

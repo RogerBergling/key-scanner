@@ -90,18 +90,23 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if version > 1 {
+	if version > 2 {
 		return fmt.Errorf("database schema version %d is newer than this build supports", version)
 	}
-	if version == 1 {
+	if version == 2 {
 		return nil
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin migration: %w", err)
+	if version == 1 {
+		return s.applyMigration(ctx, []string{
+			`CREATE TABLE domain_exclusions (
+				id TEXT PRIMARY KEY,
+				pattern TEXT NOT NULL UNIQUE,
+				note TEXT NOT NULL DEFAULT '',
+				created_unix INTEGER NOT NULL
+			)`,
+			`PRAGMA user_version = 2`,
+		})
 	}
-	defer tx.Rollback()
 
 	stmts := []string{
 		`CREATE TABLE requests (
@@ -209,8 +214,23 @@ func (s *Store) migrate(ctx context.Context) error {
 			client_ip TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX idx_audit_at ON audit(at_unix DESC)`,
-		`PRAGMA user_version = 1`,
+		`CREATE TABLE domain_exclusions (
+			id TEXT PRIMARY KEY,
+			pattern TEXT NOT NULL UNIQUE,
+			note TEXT NOT NULL DEFAULT '',
+			created_unix INTEGER NOT NULL
+		)`,
+		`PRAGMA user_version = 2`,
 	}
+	return s.applyMigration(ctx, stmts)
+}
+
+func (s *Store) applyMigration(ctx context.Context, stmts []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration: %w", err)
+	}
+	defer tx.Rollback()
 	for _, stmt := range stmts {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("apply schema: %w", err)

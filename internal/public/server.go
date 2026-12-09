@@ -61,6 +61,17 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 	if requestRate < 1 {
 		requestRate = 240
 	}
+	checkHost := func(ctx context.Context, host string) error {
+		excluded, err := st.DomainExcluded(ctx, host)
+		if err != nil {
+			log.Error("domain exclusion lookup", "error", err)
+			return netguard.ErrTargetNotPermitted
+		}
+		if excluded {
+			return netguard.ErrTargetNotPermitted
+		}
+		return nil
+	}
 	s := &Server{
 		cfg:          cfg,
 		store:        st,
@@ -79,6 +90,8 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 		mux:          http.NewServeMux(),
 		version:      version,
 	}
+	s.tlsGuard.CheckHost = checkHost
+	s.sshGuard.CheckHost = checkHost
 	s.routes()
 	return s, nil
 }
