@@ -22,6 +22,7 @@
     <label for="scan-port">Port</label>
     <input id="scan-port" name="port" type="number" min="1" max="65535" value="{{.Port}}" inputmode="numeric" required>
     <p class="hint">TLS ports: {{range $i, $p := .TLSPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. SSH ports: {{range $i, $p := .SSHPorts}}{{if $i}}, {{end}}{{$p}}{{end}}.</p>
+    <label class="check" id="scan-deep-row" for="scan-deep"><input id="scan-deep" name="deep" type="checkbox" value="1" {{if .Deep}}checked{{end}}><span><b>Deep TLS scan</b> <span class="fine">— group matrix, ALPN, cipher order, client profiles, live CRL/OCSP. Slower.</span></span></label>
     <div class="form-actions"><button class="btn primary" type="submit">Run scan</button></div>
     {{if .ScanError}}<div class="alert">{{.ScanError}}</div>{{end}}
     <p class="notice">This is an authenticated admin action. The public scanner still rejects private, loopback, link-local, and metadata addresses. Keep the admin listener on loopback/VPN and do not share this session.</p>
@@ -33,6 +34,7 @@
       <li><span>Targets</span> RFC1918, ULA, and loopback addresses are allowed from the admin listener only.</li>
       <li><span>Blocked</span> link-local/metadata ranges, multicast, unspecified addresses, and non-allowlisted ports remain blocked.</li>
       <li><span>Domain policy</span> admin scans intentionally bypass the public domain exclusion list so you can audit an excluded internal namespace.</li>
+      <li><span>Deep scan</span> optional TLS group matrix, ALPN, cipher order, client profiles, and live CRL/OCSP. Revocation fetches stay public-only.</li>
       <li><span>Storage</span> results appear in <strong>Scans</strong> with client tag <code>admin</code> and an audit entry.</li>
       <li><span>Limit</span> the global admin scan concurrency and the normal admin request limit apply.</li>
     </ul>

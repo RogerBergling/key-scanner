@@ -70,6 +70,11 @@ safe to expose through a TLS reverse proxy.
   aborts immediately after the host key, before user authentication. It does not
   send a username or credentials. A firewall may still log a pre-auth TCP close;
   that is not a login attempt.
+- **Deep scan fetches.** Deep TLS scans fetch the CRL and, when present, OCSP
+  URLs advertised by the leaf certificate. They use a public-only guard even for
+  admin scans, allow only ports 80/443, same-host redirects, 15-second timeouts,
+  and 1 MB/8 MB response caps. Private, loopback, link-local, and metadata URLs
+  are refused. Missing-intermediate AIA fetching is not implemented.
 - **Browser security.** Strict CSP without inline script/style, no third-party
   requests, no application cookies, frame denial, no-referrer, nosniff,
   COOP/CORP, and no-store.
@@ -131,6 +136,9 @@ safe to expose through a TLS reverse proxy.
   environment variable, and passkey-encrypted credential records.
 - The scanner's own Go TLS stack may not support a legacy protocol/cipher; this
   is reported as a limitation, not a vulnerability.
+- Deep scan is not a vulnerability scanner. It does not test Heartbleed, ROBOT,
+  CCS injection, renegotiation, TLS compression, or real browser handshake
+  fingerprints, and it does not fetch missing intermediates via AIA.
 - Browser fingerprint data is inherently spoofable.
 - Availability under a volumetric DDoS requires upstream protection.
 - The accuracy of third-party CA, DNS, and hosting infrastructure.

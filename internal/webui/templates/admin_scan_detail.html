@@ -83,6 +83,47 @@
       {{else}}<p class="empty">TLS 1.2 was not available, so suites were not enumerated.</p>{{end}}
     </section>
 
+    {{with .Deep}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">deep scan</p><h2>Groups, ALPN, clients, revocation</h2></div><span class="quiet">{{.Probes}} probes · {{durationMS .DurationMS}}</span></div>
+      <div class="mini-grid">
+        <div class="mini"><span>Groups</span><b>{{len .Groups}} tested</b></div>
+        <div class="mini"><span>Cipher pairs</span><b>{{if .CipherPreference}}{{.CipherPreference.PairsTested}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>Client profiles</span><b>{{len .Clients}} simulated</b></div>
+      </div>
+      {{if .Groups}}
+      <h3 class="subhead">Key-exchange group matrix</h3>
+      <div class="table-wrap"><table><thead><tr><th>Group</th><th>Type</th><th>TLS 1.3</th><th>TLS 1.2</th><th>Note</th></tr></thead><tbody>
+        {{range .Groups}}<tr><td class="mono break">{{.Name}}</td><td>{{if .PostQuantum}}{{if .Hybrid}}<span class="ok">hybrid PQ</span>{{else}}<span class="ok">PQ</span>{{end}}{{else}}classical{{end}}</td><td>{{yesno .TLS13}}</td><td>{{yesno .TLS12}}</td><td class="quiet break">{{.Error}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{end}}
+      {{with .CipherPreference}}
+      <h3 class="subhead">TLS 1.2 cipher preference</h3>
+      <p class="fine">{{if .ServerPreference}}Server enforces its own order across {{.PairsTested}} tested pairs.{{else}}Server follows client order across {{.PairsTested}} tested pairs.{{end}} {{.Error}}</p>
+      {{if .Order}}<p class="mono break">{{range $i, $c := .Order}}{{if $i}} → {{end}}{{$c}}{{end}}</p>{{end}}
+      {{end}}
+      {{if .ALPN}}
+      <h3 class="subhead">ALPN</h3>
+      <div class="table-wrap"><table><thead><tr><th>Offered</th><th>Supported</th><th>Negotiated</th><th>Error</th></tr></thead><tbody>
+        {{range .ALPN}}<tr><td class="mono break">{{if .Offered}}{{range $i, $p := .Offered}}{{if $i}}, {{end}}{{$p}}{{end}}{{else}}(none){{end}}</td><td>{{yesno .Supported}}</td><td class="mono">{{if .Negotiated}}{{.Negotiated}}{{else}}—{{end}}</td><td class="quiet break">{{.Error}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{end}}
+      {{if .Clients}}
+      <h3 class="subhead">Simulated client profiles</h3>
+      <div class="table-wrap"><table><thead><tr><th>Profile</th><th>Description</th><th>Result</th><th>Version</th><th>Cipher</th><th>Error</th></tr></thead><tbody>
+        {{range .Clients}}<tr><td class="mono nowrap">{{.Name}}</td><td class="quiet break">{{.Description}}</td><td>{{if .Supported}}<span class="ok">connect</span>{{else}}<span class="warn">failed</span>{{end}}</td><td>{{if .Version}}{{.Version}}{{else}}—{{end}}</td><td class="mono break">{{if .Cipher}}{{.Cipher}}{{else}}—{{end}}</td><td class="quiet break">{{.Error}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{end}}
+      {{with .Revocation}}
+      <h3 class="subhead">Live revocation</h3>
+      {{with .OCSP}}<p class="fine">OCSP: <span class="{{if eq .Status "good"}}ok{{else if eq .Status "revoked"}}bad{{else}}warn{{end}}">{{.Status}}</span> · {{.URL}}{{if .Error}} · {{.Error}}{{end}}</p>{{end}}
+      {{with .CRL}}<p class="fine">CRL: <span class="{{if eq .Status "good"}}ok{{else if eq .Status "revoked"}}bad{{else}}warn{{end}}">{{.Status}}</span> · {{.URL}}{{if .Error}} · {{.Error}}{{end}}</p>{{end}}
+      {{if .Error}}<p class="fine">{{.Error}}</p>{{end}}
+      {{end}}
+      <p class="fine">Deep scan is not an SSL Labs simulation: no Heartbleed, ROBOT, CCS-injection, real browser fingerprints, or CT-log search.</p>
+    </section>
+    {{end}}
+
     {{with .HTTP}}
     <section class="card">
       <div class="card-head"><div><p class="eyebrow">web policy</p><h2>HTTPS, HSTS, headers</h2></div></div>

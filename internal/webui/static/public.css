@@ -136,6 +136,9 @@ main { width: min(1240px, calc(100% - 2 * clamp(18px, 4vw, 44px))); margin: 0 au
 .card-title { margin: 0 0 6px; font-size: 18px; font-weight: 620; letter-spacing: -.02em; }
 .form-card { display: flex; flex-direction: column; gap: 5px; }
 .form-card label, .file-label { margin-top: 12px; color: var(--text); font-size: 12px; font-weight: 520; }
+.deep-toggle { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 11.5px; line-height: 1.45; font-weight: 400; cursor: pointer; }
+.deep-toggle input { width: auto; margin: 2px 0 0; accent-color: var(--mint); }
+.deep-toggle b { color: var(--text); font-weight: 600; }
 .optional { color: var(--faint); font-weight: 400; }
 .form-card input[type=text], .form-card input[type=file], .form-card textarea {
   width: 100%; border: 1px solid var(--line-2); border-radius: 9px;

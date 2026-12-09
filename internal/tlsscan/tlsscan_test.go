@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +190,100 @@ func TestQuantumTLSClassification(t *testing.T) {
 	}
 	if hasFinding(f, "tls.pq_kex") {
 		t.Fatal("must not report a PQ pass for a classical group")
+	}
+}
+
+func TestDeepGroupMetadata(t *testing.T) {
+	cases := []struct {
+		group  tls.CurveID
+		pq     bool
+		hybrid bool
+	}{
+		{tls.X25519MLKEM768, true, true},
+		{tls.SecP256r1MLKEM768, true, true},
+		{tls.SecP384r1MLKEM1024, true, true},
+		{tls.MLKEM1024, true, false},
+		{tls.X25519, false, false},
+		{tls.CurveP256, false, false},
+	}
+	for _, tc := range cases {
+		pq, hybrid := groupMeta(tc.group)
+		if pq != tc.pq || hybrid != tc.hybrid {
+			t.Fatalf("%s: got pq=%v hybrid=%v", tc.group, pq, hybrid)
+		}
+	}
+}
+
+func TestDeepClientProfilesAreUsable(t *testing.T) {
+	profiles := deepClientProfiles()
+	if len(profiles) < 5 {
+		t.Fatalf("expected several client profiles, got %d", len(profiles))
+	}
+	seen := map[string]bool{}
+	for _, p := range profiles {
+		if p.name == "" || p.description == "" || p.minVersion == 0 || p.maxVersion == 0 {
+			t.Fatalf("incomplete profile: %+v", p)
+		}
+		if p.maxVersion < p.minVersion {
+			t.Fatalf("%s: max version below min version", p.name)
+		}
+		seen[p.name] = true
+		if len(p.suites) == 0 && p.minVersion != tls.VersionTLS13 {
+			t.Fatalf("%s: no cipher suites resolved", p.name)
+		}
+	}
+	for _, name := range []string{"modern-tls13", "modern-tls12", "compat-tls12", "legacy-rsa", "legacy-tls10", "hybrid-pq-only"} {
+		if !seen[name] {
+			t.Fatalf("missing client profile %s", name)
+		}
+	}
+}
+
+func TestDeepFindings(t *testing.T) {
+	d := &DeepInfo{
+		Groups: []GroupInfo{
+			{Name: "X25519MLKEM768", PostQuantum: true, Hybrid: true, TLS13: true},
+			{Name: "X25519", TLS13: true},
+		},
+		CipherPreference: &CipherPreferenceInfo{ServerPreference: true, Order: []string{"A", "B"}, PairsTested: 1},
+		ALPN:             []ALPNInfo{{Offered: []string{"h2", "http/1.1"}, Negotiated: "h2", Supported: true}},
+		Clients: []ClientProfileInfo{
+			{Name: "modern-tls13", Supported: true},
+			{Name: "modern-tls12", Supported: true},
+		},
+		Revocation: &RevocationInfo{Checked: true, CRL: &RevocationCheck{Status: "good"}},
+	}
+	f := deepFindings(d)
+	for _, id := range []string{"deep.groups", "deep.pq_groups", "deep.cipher_order", "deep.alpn", "deep.clients", "revocation.good"} {
+		if !hasFinding(f, id) {
+			t.Fatalf("expected %s, got %+v", id, f)
+		}
+	}
+	d.Revocation.CRL.Status = "revoked"
+	f = deepFindings(d)
+	if !hasFinding(f, "revocation.revoked") {
+		t.Fatal("expected revocation.revoked")
+	}
+	d.Clients[0].Supported = false
+	f = deepFindings(d)
+	if !hasFinding(f, "deep.clients") {
+		t.Fatal("expected deep.clients warning")
+	}
+}
+
+func TestURLPort(t *testing.T) {
+	cases := map[string]int{
+		"http://example.test/crl":      80,
+		"https://example.test/crl":     443,
+		"http://example.test:8080/crl": 8080,
+	}
+	for raw, want := range cases {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := urlPort(u); got != want {
+			t.Fatalf("%s: got %d want %d", raw, got, want)
+		}
 	}
 }

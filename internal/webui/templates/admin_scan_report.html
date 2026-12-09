@@ -68,6 +68,20 @@
     </div>
     {{end}}
     {{else}}<p class="note">No findings recorded.</p>{{end}}
+    {{with .Deep}}
+    <h3>Deep scan</h3>
+    <table>
+      <tbody>
+        <tr><td>Probes</td><td>{{.Probes}} handshakes/fetches in {{durationMS .DurationMS}}</td></tr>
+        <tr><td>Groups accepted</td><td>{{$first := true}}{{range .Groups}}{{if or .TLS13 .TLS12}}{{if not $first}}, {{end}}{{$first = false}}{{.Name}}{{end}}{{end}}</td></tr>
+        <tr><td>PQ groups</td><td>{{$firstpq := true}}{{range .Groups}}{{if and .PostQuantum (or .TLS13 .TLS12)}}{{if not $firstpq}}, {{end}}{{$firstpq = false}}{{.Name}}{{end}}{{end}}</td></tr>
+        {{with .CipherPreference}}<tr><td>TLS 1.2 cipher order</td><td>{{if .ServerPreference}}server-enforced{{else}}client-order{{end}} across {{.PairsTested}} pairs{{if .Order}}: {{range $i, $c := .Order}}{{if $i}} → {{end}}{{$c}}{{end}}{{end}}</td></tr>{{end}}
+        <tr><td>Client profiles</td><td>{{range $i, $c := .Clients}}{{if $i}}, {{end}}{{$c.Name}}={{if $c.Supported}}connect{{else}}failed{{end}}{{end}}</td></tr>
+        {{with .Revocation}}{{with .OCSP}}<tr><td>OCSP</td><td>{{.Status}} · {{.URL}}{{if .Error}} · {{.Error}}{{end}}</td></tr>{{end}}{{with .CRL}}<tr><td>CRL</td><td>{{.Status}} · {{.URL}}{{if .Error}} · {{.Error}}{{end}}</td></tr>{{end}}{{if .Error}}<tr><td>Revocation</td><td>{{.Error}}</td></tr>{{end}}{{end}}
+      </tbody>
+    </table>
+    <p class="note">Deep scan is not an SSL Labs simulation: no Heartbleed, ROBOT, CCS-injection, real browser fingerprinting, or CT-log search.</p>
+    {{end}}
   </section>
   {{else}}<p class="note">No scans were selected.</p>{{end}}
 

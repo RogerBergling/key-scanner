@@ -31,6 +31,7 @@ type Result struct {
 	ALPN        string          `json:"alpn,omitempty"`
 	OCSP        OCSPInfo        `json:"ocsp"`
 	Quantum     QuantumInfo     `json:"quantum"`
+	Deep        *DeepInfo       `json:"deep,omitempty"`
 	HTTP        *HTTPInfo       `json:"http,omitempty"`
 	Notes       []string        `json:"notes,omitempty"`
 }
@@ -45,6 +46,75 @@ type QuantumInfo struct {
 	KeyExchangePQ   bool   `json:"key_exchange_post_quantum"`
 	Signature       string `json:"signature,omitempty"`
 	SignaturePQ     bool   `json:"signature_post_quantum"`
+}
+
+// DeepInfo is the extra evidence gathered by an opt-in deep scan. It is kept
+// separate from the fast result so shallow results remain small and comparable.
+type DeepInfo struct {
+	Groups           []GroupInfo           `json:"groups,omitempty"`
+	CipherPreference *CipherPreferenceInfo `json:"cipher_preference,omitempty"`
+	ALPN             []ALPNInfo            `json:"alpn,omitempty"`
+	Clients          []ClientProfileInfo   `json:"clients,omitempty"`
+	Revocation       *RevocationInfo       `json:"revocation,omitempty"`
+	Probes           int                   `json:"probes"`
+	DurationMS       int64                 `json:"duration_ms"`
+}
+
+// GroupInfo is one TLS key-exchange group probed in isolation.
+type GroupInfo struct {
+	Name         string `json:"name"`
+	PostQuantum  bool   `json:"post_quantum"`
+	Hybrid       bool   `json:"hybrid"`
+	TLS13        bool   `json:"tls13"`
+	TLS12        bool   `json:"tls12"`
+	Negotiated13 string `json:"negotiated_tls13,omitempty"`
+	Negotiated12 string `json:"negotiated_tls12,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// CipherPreferenceInfo reports whether the server enforces its TLS 1.2 cipher
+// order or follows the client's order.
+type CipherPreferenceInfo struct {
+	ServerPreference bool     `json:"server_preference"`
+	Order            []string `json:"order,omitempty"`
+	PairsTested      int      `json:"pairs_tested"`
+	Error            string   `json:"error,omitempty"`
+}
+
+// ALPNInfo is one ALPN offer set and the resulting negotiation.
+type ALPNInfo struct {
+	Offered    []string `json:"offered"`
+	Negotiated string   `json:"negotiated,omitempty"`
+	Supported  bool     `json:"supported"`
+	Error      string   `json:"error,omitempty"`
+}
+
+// ClientProfileInfo is a simulated TLS client profile, not a real browser
+// fingerprint. It answers "would this class of client connect?".
+type ClientProfileInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Supported   bool   `json:"supported"`
+	Version     string `json:"version,omitempty"`
+	Cipher      string `json:"cipher,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// RevocationInfo is the live OCSP/CRL result fetched during a deep scan.
+type RevocationInfo struct {
+	OCSP    *RevocationCheck `json:"ocsp,omitempty"`
+	CRL     *RevocationCheck `json:"crl,omitempty"`
+	Checked bool             `json:"checked"`
+	Error   string           `json:"error,omitempty"`
+}
+
+// RevocationCheck is one fetched OCSP response or CRL.
+type RevocationCheck struct {
+	URL        string    `json:"url"`
+	Status     string    `json:"status,omitempty"` // good, revoked, unknown, expired, unavailable
+	ThisUpdate time.Time `json:"this_update,omitempty"`
+	NextUpdate time.Time `json:"next_update,omitempty"`
+	Error      string    `json:"error,omitempty"`
 }
 
 // CertInfo is the display-safe representation of one certificate.

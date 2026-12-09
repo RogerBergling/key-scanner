@@ -263,6 +263,97 @@
     return frag;
   }
 
+  function deepRevocationStatus(rev) {
+    if (!rev || (!rev.ocsp && !rev.crl)) return { label: "not applicable", cls: "" };
+    for (const c of [rev.ocsp, rev.crl]) {
+      if (c && c.status === "revoked") return { label: "revoked", cls: "bad" };
+    }
+    for (const c of [rev.ocsp, rev.crl]) {
+      if (c && c.status === "good") return { label: "good", cls: "ok" };
+    }
+    return { label: "unavailable", cls: "warn" };
+  }
+
+  function deepTime(value) {
+    if (!value || String(value).startsWith("0001-")) return "—";
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? "—" : d.toLocaleString();
+  }
+
+  function renderDeep(d) {
+    const parts = [];
+    const groups = d.groups || [];
+    const supported = groups.filter(g => g.tls13 || g.tls12);
+    const pq = supported.filter(g => g.post_quantum);
+    const rev = deepRevocationStatus(d.revocation);
+    const pref = d.cipher_preference;
+    parts.push(statGrid(
+      stat("Groups accepted", supported.length + " / " + groups.length, supported.length ? "ok" : "warn"),
+      stat("PQ groups", pq.length ? String(pq.length) : "none", pq.length ? "ok" : "warn"),
+      stat("Cipher order", pref && pref.server_preference ? "server" : pref && pref.pairs_tested ? "client" : "—"),
+      stat("Revocation", rev.label, rev.cls)
+    ));
+
+    if (groups.length) {
+      parts.push(h("h4", null, "Key-exchange group matrix"));
+      parts.push(table(["Group", "Type", "TLS 1.3", "TLS 1.2", "Note"], groups.map(g => [
+        g.name,
+        g.post_quantum ? badge(g.hybrid ? "hybrid PQ" : "PQ", "sev-pass") : "classical",
+        g.tls13 ? "yes" : "no",
+        g.tls12 ? "yes" : "no",
+        g.error || (g.tls13 || g.tls12 ? "" : "not accepted"),
+      ])));
+    }
+
+    if (pref && pref.pairs_tested > 0) {
+      parts.push(h("h4", null, "TLS 1.2 cipher preference"));
+      parts.push(h("p", null, pref.server_preference
+        ? "The server enforces its own cipher order across " + pref.pairs_tested + " tested pairs."
+        : "The server follows the client order across " + pref.pairs_tested + " tested pairs."));
+      if (pref.order && pref.order.length) parts.push(pre(pref.order.join("\n")));
+    } else if (pref && pref.error) {
+      parts.push(h("p", "fine", "Cipher preference: " + pref.error));
+    }
+
+    if (d.alpn && d.alpn.length) {
+      parts.push(h("h4", null, "ALPN"));
+      parts.push(table(["Offered", "Supported", "Negotiated", "Error"], d.alpn.map(a => [
+        (a.offered && a.offered.length ? a.offered.join(", ") : "(none)"),
+        a.supported ? "yes" : "no",
+        a.negotiated || "—",
+        a.error || "",
+      ])));
+    }
+
+    if (d.clients && d.clients.length) {
+      parts.push(h("h4", null, "Simulated client profiles"));
+      parts.push(table(["Profile", "Description", "Result", "Version", "Cipher", "Error"], d.clients.map(c => [
+        c.name,
+        c.description,
+        badge(c.supported ? "connect" : "failed", c.supported ? "sev-pass" : "sev-medium"),
+        c.version || "—",
+        c.cipher || "—",
+        c.error || "",
+      ])));
+    }
+
+    if (d.revocation && (d.revocation.ocsp || d.revocation.crl)) {
+      parts.push(h("h4", null, "Live revocation"));
+      const rows = [];
+      for (const [source, check] of [["OCSP", d.revocation.ocsp], ["CRL", d.revocation.crl]]) {
+        if (!check) continue;
+        rows.push([source, check.url, badge(check.status || "unavailable", check.status === "good" ? "sev-pass" : check.status === "revoked" ? "sev-critical" : "sev-medium"), deepTime(check.this_update), deepTime(check.next_update), check.error || ""]);
+      }
+      parts.push(table(["Source", "URL", "Status", "This update", "Next update", "Error"], rows));
+    } else if (d.revocation && d.revocation.error) {
+      parts.push(h("p", "fine", "Live revocation: " + d.revocation.error));
+    }
+
+    parts.push(h("p", "fine",
+      "Deep scan made " + (d.probes || 0) + " probe handshakes/fetches. It is not an SSL Labs simulation: no Heartbleed, ROBOT, CCS-injection, real browser fingerprinting, or CT-log search. Grades remain diagnostic."));
+    return section("Deep scan", parts);
+  }
+
   function renderTLS(data) {
     const frag = document.createDocumentFragment();
     frag.appendChild(resultTop(data, data.target ? data.target + (data.address ? "  ·  " + data.address : "") : "", "TLS report"));
@@ -288,6 +379,9 @@
       );
       frag.appendChild(section("Quantum readiness", quantumCards, h("p", "fine",
         "Hybrid post-quantum key exchange protects session traffic against harvest-now-decrypt-later. Certificate signatures are a separate migration and remain classical until the CA issues ML-DSA certificates.")));
+    }
+    if (data.deep) {
+      frag.appendChild(renderDeep(data.deep));
     }
     frag.appendChild(section("Findings", renderFindings(data.findings)));
 
@@ -501,11 +595,11 @@
   /* Networking                                                          */
   /* ------------------------------------------------------------------ */
 
-  async function api(path, body) {
+  async function api(path, body, timeoutMs) {
     const headers = { "Content-Type": "application/json", "X-Requested-With": "key-scanner" };
     if (state.clientTag) headers["X-Client-Tag"] = state.clientTag;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs || 60000);
     let res;
     try {
       // A unique query string keeps scans fresh even if a reverse proxy in
@@ -715,8 +809,10 @@
       resultBox.replaceChildren();
 
       let payload;
+      const deep = mode === "live" && document.getElementById("tls-deep").checked;
       if (mode === "live") {
         payload = { mode: "live", target: document.getElementById("tls-target").value.trim() };
+        if (deep) payload.deep = true;
         if (!payload.target) return showError("tls-error", "Enter a hostname or URL first.");
       } else {
         payload = {
@@ -730,7 +826,9 @@
       setBusy(btn, true, mode === "live" ? "Scanning…" : "Analyzing…");
       show(progress, true);
       const steps = mode === "live"
-        ? ["Resolving target", "TLS handshakes", "Enumerating ciphers", "Checking chain and OCSP", "Probing HTTPS headers"]
+        ? (deep
+          ? ["Resolving target", "TLS handshakes", "Enumerating ciphers", "Testing group matrix and ALPN", "Testing cipher order and client profiles", "Checking live revocation", "Probing HTTPS headers"]
+          : ["Resolving target", "TLS handshakes", "Enumerating ciphers", "Checking chain and OCSP", "Probing HTTPS headers"])
         : ["Parsing PEM", "Validating chain", "Grading certificate"];
       let step = 0;
       progressTitle.textContent = steps[0];
@@ -743,7 +841,7 @@
       }, 1200);
 
       try {
-        const data = await api("/api/tls", payload);
+        const data = await api("/api/tls", payload, deep ? 120000 : 60000);
         const frag = mode === "live" ? renderTLS(data) : renderCertReport(data, payload.host || payload.pem.slice(0, 40));
         resultBox.appendChild(frag);
         show(resultBox, true);

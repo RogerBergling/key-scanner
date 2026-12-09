@@ -68,6 +68,7 @@
             <label for="tls-target">Hostname or URL</label>
             <input id="tls-target" name="target" type="text" inputmode="url" placeholder="example.com or https://example.com" spellcheck="false">
             <p class="hint">Allowed ports: {{range $i, $p := .TLSPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. Private, loopback, link-local, and documentation addresses are blocked.</p>
+            <label class="deep-toggle" for="tls-deep"><input id="tls-deep" type="checkbox"> <span><b>Deep scan</b> — group/curve matrix, ALPN, server cipher order, simulated client profiles, and live CRL/OCSP. Slower; still not an SSL Labs simulation.</span></label>
           </div>
 
           <div id="tls-paste-fields" class="hidden">
@@ -92,6 +93,7 @@
             <li><span>Policy</span> 200-day CA/B limit, 90-day best practice, SAN coverage</li>
             <li><span>Protocol</span> TLS 1.0–1.3, cipher suites, forward secrecy, AEAD</li>
             <li><span>Quantum</span> hybrid post-quantum key exchange, with a separate signature caveat</li>
+            <li><span>Deep</span> optional group matrix, ALPN, cipher order, client profiles, live CRL/OCSP</li>
             <li><span>Revocation</span> OCSP stapling, must-staple, SCT presence</li>
             <li><span>Web</span> HTTPS redirect, HSTS, CSP, frame protection, cookie flags</li>
           </ul>

@@ -16,11 +16,15 @@
   // Keep the admin scan port in step with the selected scan type.
   const adminScanType = document.getElementById("scan-type");
   const adminScanPort = document.getElementById("scan-port");
+  const adminScanDeep = document.getElementById("scan-deep-row");
   if (adminScanType && adminScanPort) {
-    adminScanType.addEventListener("change", () => {
+    const syncScanType = () => {
       const value = adminScanType.value === "ssh-host" ? adminScanType.dataset.sshDefault : adminScanType.dataset.tlsDefault;
       if (value) adminScanPort.value = value;
-    });
+      if (adminScanDeep) adminScanDeep.hidden = adminScanType.value !== "tls";
+    };
+    adminScanType.addEventListener("change", syncScanType);
+    syncScanType();
   }
 
   // Bulk scan selection and action guards.

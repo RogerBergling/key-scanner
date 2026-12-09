@@ -65,6 +65,7 @@ type adminScanData struct {
 	ScanType       string
 	Target         string
 	Port           int
+	Deep           bool
 }
 
 func firstPort(ports []int, fallback int) int {
@@ -111,20 +112,21 @@ func (s *Server) adminScanSubmit(w http.ResponseWriter, r *http.Request, sess *s
 		kind = "tls"
 	}
 	port := atoiDefault(r.FormValue("port"), defaultPort)
+	deep := kind == "tls" && r.FormValue("deep") != ""
 	scanTarget, err := netguard.WithPort(target, port)
 	if err != nil {
-		s.renderAdminScanError(w, r, sess, kind, target, port, err.Error())
+		s.renderAdminScanError(w, r, sess, kind, target, port, deep, err.Error())
 		return
 	}
 	if kind == "ssh-host" && !s.cfg.SSHLiveEnabled {
-		s.renderAdminScanError(w, r, sess, kind, target, port, "live SSH host scanning is disabled")
+		s.renderAdminScanError(w, r, sess, kind, target, port, deep, "live SSH host scanning is disabled")
 		return
 	}
 	select {
 	case s.scanSem <- struct{}{}:
 		defer func() { <-s.scanSem }()
 	default:
-		s.renderAdminScanError(w, r, sess, kind, target, port, "the scanner is busy; try again in a few seconds")
+		s.renderAdminScanError(w, r, sess, kind, target, port, deep, "the scanner is busy; try again in a few seconds")
 		return
 	}
 
@@ -140,9 +142,9 @@ func (s *Server) adminScanSubmit(w http.ResponseWriter, r *http.Request, sess *s
 	)
 	switch kind {
 	case "tls":
-		res, err := tlsscan.Live(r.Context(), s.tlsGuard, scanTarget, s.cfg.ScanTimeout)
+		res, err := tlsscan.LiveWithOptions(r.Context(), s.tlsGuard, scanTarget, s.cfg.ScanTimeout, tlsscan.ScanOptions{Deep: deep})
 		if err != nil {
-			s.renderAdminScanError(w, r, sess, kind, target, port, err.Error())
+			s.renderAdminScanError(w, r, sess, kind, target, port, deep, err.Error())
 			return
 		}
 		displayTarget = res.Address
@@ -151,7 +153,7 @@ func (s *Server) adminScanSubmit(w http.ResponseWriter, r *http.Request, sess *s
 	case "ssh-host":
 		res, err := sshscan.ScanHost(r.Context(), s.sshGuard, scanTarget, s.cfg.ScanTimeout)
 		if err != nil {
-			s.renderAdminScanError(w, r, sess, kind, target, port, err.Error())
+			s.renderAdminScanError(w, r, sess, kind, target, port, deep, err.Error())
 			return
 		}
 		displayTarget = res.Address
@@ -183,14 +185,18 @@ func (s *Server) adminScanSubmit(w http.ResponseWriter, r *http.Request, sess *s
 		DurationMS:   duration.Milliseconds(),
 	}
 	if err := s.store.InsertScan(r.Context(), sc); err != nil {
-		s.renderAdminScanError(w, r, sess, kind, target, port, "could not store scan: "+err.Error())
+		s.renderAdminScanError(w, r, sess, kind, target, port, deep, "could not store scan: "+err.Error())
 		return
 	}
-	s.audit(r, "admin_scan", kind+" "+displayTarget)
+	auditAction := kind + " " + displayTarget
+	if deep {
+		auditAction = "deep " + auditAction
+	}
+	s.audit(r, "admin_scan", auditAction)
 	http.Redirect(w, r, "/scans/"+sc.ID, http.StatusSeeOther)
 }
 
-func (s *Server) renderAdminScanError(w http.ResponseWriter, r *http.Request, sess *store.AdminSession, kind, target string, port int, message string) {
+func (s *Server) renderAdminScanError(w http.ResponseWriter, r *http.Request, sess *store.AdminSession, kind, target string, port int, deep bool, message string) {
 	s.render(w, "scan", adminScanData{
 		baseData:       s.base(r, sess, "scan", "New scan"),
 		TLSPorts:       s.cfg.TLSPorts,
@@ -202,6 +208,7 @@ func (s *Server) renderAdminScanError(w http.ResponseWriter, r *http.Request, se
 		ScanType:       kind,
 		Target:         target,
 		Port:           port,
+		Deep:           deep,
 	})
 }
 
@@ -439,6 +446,7 @@ type reportScan struct {
 	Scan           model.Scan
 	Findings       []model.Finding
 	ClientReported bool
+	Deep           *tlsscan.DeepInfo
 }
 
 type scanReportData struct {
@@ -452,11 +460,18 @@ func (s *Server) writeScanReport(w http.ResponseWriter, scans []model.Scan) {
 	for _, sc := range scans {
 		var findings []model.Finding
 		_ = json.Unmarshal([]byte(sc.FindingsJSON), &findings)
-		data.Scans = append(data.Scans, reportScan{
+		item := reportScan{
 			Scan:           sc,
 			Findings:       findings,
 			ClientReported: sc.Kind == "ssh-key" && strings.Contains(sc.ResultJSON, `"client_reported":true`),
-		})
+		}
+		if sc.Kind == "tls" {
+			var res tlsscan.Result
+			if json.Unmarshal([]byte(sc.ResultJSON), &res) == nil {
+				item.Deep = res.Deep
+			}
+		}
+		data.Scans = append(data.Scans, item)
 	}
 	var buf bytes.Buffer
 	if err := s.reportTmpl.ExecuteTemplate(&buf, "report", data); err != nil {

@@ -20,8 +20,21 @@ import (
 // Live scans a public TLS endpoint. The caller must pass a configured
 // netguard.Guard; this function never resolves or dials anything itself.
 func Live(ctx context.Context, guard *netguard.Guard, raw string, timeout time.Duration) (*Result, error) {
+	return LiveWithOptions(ctx, guard, raw, timeout, ScanOptions{})
+}
+
+// ScanOptions selects optional scan depth.
+type ScanOptions struct {
+	Deep bool
+}
+
+// LiveWithOptions scans a public TLS endpoint with optional deep probes.
+func LiveWithOptions(ctx context.Context, guard *netguard.Guard, raw string, timeout time.Duration, opts ScanOptions) (*Result, error) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
+	}
+	if opts.Deep && timeout < 90*time.Second {
+		timeout = 90 * time.Second
 	}
 	scanCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -123,6 +136,13 @@ func Live(ctx context.Context, guard *netguard.Guard, raw string, timeout time.D
 		result.Findings = append(result.Findings, finding("tls.tls13", "TLS", "TLS 1.3 is supported", "info", "pass", "Modern protocol with a reduced attack surface.", ""))
 	}
 
+	// Optional deep probes: isolated group matrix, ALPN, server cipher
+	// preference, simulated client profiles, and live revocation data.
+	if opts.Deep {
+		result.Deep = deepScan(scanCtx, guard, target, baseIP, base, result.Ciphers, base.PeerCertificates)
+		result.Findings = append(result.Findings, deepFindings(result.Deep)...)
+	}
+
 	// HTTP, HSTS, and header probe.
 	result.HTTP = ProbeHTTP(scanCtx, guard, target)
 	result.Findings = append(result.Findings, httpFindings(result.HTTP, target.Port)...)
@@ -143,10 +163,21 @@ func Live(ctx context.Context, guard *netguard.Guard, raw string, timeout time.D
 }
 
 func handshakeAny(ctx context.Context, guard *netguard.Guard, target netguard.Target, version uint16, suites []uint16) (*tls.ConnectionState, netip.Addr, error) {
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, // chain is verified and graded manually
+		MinVersion:         version,
+		MaxVersion:         version,
+		CipherSuites:       suites,
+		NextProtos:         []string{"h2", "http/1.1"},
+	}
+	return handshakeConfigAny(ctx, guard, target, cfg)
+}
+
+func handshakeConfigAny(ctx context.Context, guard *netguard.Guard, target netguard.Target, cfg *tls.Config) (*tls.ConnectionState, netip.Addr, error) {
 	var last error
 	for _, ip := range target.IPs {
 		attemptCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		state, err := handshake(attemptCtx, guard, ip, target.Port, target.Host, target.IsIP, version, suites)
+		state, err := handshakeConfig(attemptCtx, guard, ip, target.Port, target.Host, target.IsIP, cfg)
 		cancel()
 		if err == nil {
 			return state, ip, nil
@@ -160,6 +191,17 @@ func handshakeAny(ctx context.Context, guard *netguard.Guard, target netguard.Ta
 }
 
 func handshake(ctx context.Context, guard *netguard.Guard, ip netip.Addr, port int, host string, isIP bool, version uint16, suites []uint16) (*tls.ConnectionState, error) {
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, // chain is verified and graded manually
+		MinVersion:         version,
+		MaxVersion:         version,
+		CipherSuites:       suites,
+		NextProtos:         []string{"h2", "http/1.1"},
+	}
+	return handshakeConfig(ctx, guard, ip, port, host, isIP, cfg)
+}
+
+func handshakeConfig(ctx context.Context, guard *netguard.Guard, ip netip.Addr, port int, host string, isIP bool, cfg *tls.Config) (*tls.ConnectionState, error) {
 	conn, err := guard.DialIP(ctx, ip, port)
 	if err != nil {
 		return nil, err
@@ -170,17 +212,11 @@ func handshake(ctx context.Context, guard *netguard.Guard, ip netip.Addr, port i
 	}
 	// #nosec G402 -- the chain is verified and graded manually in
 	// AnalyzeCertificates; the handshake must complete to inspect bad chains.
-	cfg := &tls.Config{
-		InsecureSkipVerify: true, // chain is verified and graded manually
-		MinVersion:         version,
-		MaxVersion:         version,
-		CipherSuites:       suites,
-		NextProtos:         []string{"h2", "http/1.1"},
+	clientCfg := cfg.Clone()
+	if !isIP && clientCfg.ServerName == "" {
+		clientCfg.ServerName = host
 	}
-	if !isIP {
-		cfg.ServerName = host
-	}
-	client := tls.Client(conn, cfg)
+	client := tls.Client(conn, clientCfg)
 	if err := client.HandshakeContext(ctx); err != nil {
 		return nil, err
 	}

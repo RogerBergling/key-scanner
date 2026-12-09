@@ -234,6 +234,17 @@ the **session key** only. TLS certificate signatures remain ECDSA, RSA, or
 Ed25519 until the CA issues ML-DSA certificates; do not describe the endpoint as
 fully quantum-safe based on key exchange alone.
 
+### Live CRL/OCSP revocation (deep scan)
+
+Deep scans fetch the CRL and, when present, OCSP URLs advertised by the leaf
+certificate. The fetch is public-only and limited to ports 80/443, same-host
+redirects, 15-second timeouts, and bounded response sizes. `revocation.good`
+means a live CRL or OCSP check returned good. `revocation.revoked` is critical:
+stop serving the certificate immediately. `revocation.unavailable` is a low
+warning; check that the CA endpoint is reachable and, for private CAs, perform
+the revocation check internally because deep revocation does not dial private
+addresses.
+
 ### OCSP stapling / Let's Encrypt
 
 If the certificate contains **no OCSP responder URL**, stapling is not

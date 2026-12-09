@@ -39,6 +39,9 @@ visible on the authenticated admin listener, which binds to loopback by default.
 - Reports the negotiated TLS 1.3 key-exchange group and flags hybrid
   post-quantum groups (X25519MLKEM768 and related) separately from classical
   ECDHE groups. Certificate signatures are reported as a separate migration.
+- **Optional deep scan:** isolated key-exchange group matrix, ALPN offers,
+  server TLS 1.2 cipher preference, simulated client profiles, and live
+  OCSP/CRL revocation checks. This is still not a full SSL Labs simulation.
 - Probes HTTP→HTTPS redirect, HSTS, CSP, frame protection, nosniff, referrer
   policy, permissions policy, server banners, and cookie flags (names and flags
   only; values are not stored).
@@ -233,6 +236,10 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | --- | --- |
 | ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
 
+| Public deep TLS scan | Admin deep scan |
+| --- | --- |
+| ![Deep TLS scan](docs/screenshots/public-deep.png) | ![Admin deep scan](docs/screenshots/admin-deep.png) |
+
 | Public SSH host check | Remediation playbook |
 | --- | --- |
 | ![SSH host scan](docs/screenshots/public-ssh-host.png) | ![Public remediation playbook](docs/screenshots/public-remediation.png) |
@@ -346,6 +353,30 @@ outbound connections: one per protocol version, one per TLS 1.2 cipher probe,
 and one HTTPS header request. No page content is stored.
 
 Only scan systems you own or have written permission to test.
+
+### Deep TLS scan
+
+Tick **Deep scan** on the public form or the admin **New scan** page for more
+evidence. It adds:
+
+- An isolated **key-exchange group matrix** for TLS 1.3 and TLS 1.2, including
+  hybrid `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, and
+  classical X25519/P-256/P-384/P-521.
+- **ALPN** offers: `h2 + http/1.1`, `http/1.1`, `h2`, and no ALPN.
+- **TLS 1.2 server cipher preference**: each accepted pair is offered in both
+  orders to determine whether the server enforces its own order.
+- **Simulated client profiles**: modern TLS 1.3, modern TLS 1.2, legacy
+  TLS 1.2 CBC, RSA-only TLS 1.2, TLS 1.0, and hybrid-PQ-only. These are Go TLS
+  profiles, not real browser fingerprints.
+- **Live revocation**: fetch the certificate's CRL and, if present, OCSP
+  responder. Fetches use a public-only SSRF guard, ports 80/443, same-host
+  redirects only, and size/time caps.
+
+It still does **not** test Heartbleed, ROBOT, CCS injection, renegotiation,
+TLS compression, real browser fingerprints, CT-log inclusion, CAA, or DNSSEC.
+Use SSL Labs for that final external audit. Deep scans make roughly 20–60 extra
+probes and usually finish in a few seconds; a slow or filtered target may take
+longer. The public request timeout is raised to 120 seconds for deep mode.
 
 ### TLS paste mode
 
@@ -692,7 +723,7 @@ the annotated set. Important values:
 | `TLS_SCAN_PORTS` | `443,8443` | Allowed live TLS ports. |
 | `SSH_SCAN_PORTS` | `22,2222` | Allowed live SSH ports; the SSH form has an explicit port field checked against this list. |
 | `SSH_LIVE_ENABLED` | `true` | Enable the outbound SSH host probe. |
-| `SCAN_TIMEOUT` | `30s` | Overall live scan budget. |
+| `SCAN_TIMEOUT` | `30s` | Overall live scan budget; deep scans use at least `90s`. |
 | `SCAN_RATE_PER_HOUR` | `20` | Per-client-IP live scan limit. |
 | `SCAN_MAX_CONCURRENT` | `4` | Global concurrent live scans. |
 | `PUBLIC_RATE_PER_MINUTE` | `240` | Public page/API requests per client IP per minute. |
@@ -746,7 +777,7 @@ fallback. Passkeys require HTTPS (or localhost).
   before DNS resolution. Excluded hostnames cannot be used to discover or scan
   their resolved addresses, and the public error does not disclose the address.
 - **Timeouts and concurrency.** Every outbound connection has a deadline;
-  the overall scan is capped by `SCAN_TIMEOUT`; live scans are limited globally
+  the overall scan is capped by `SCAN_TIMEOUT` (deep scans use at least 90s); live scans are limited globally
   and per client IP. All public page/API requests are also limited per client IP
   (`PUBLIC_RATE_PER_MINUTE`), and rejected requests are sampled at most once per
   minute to avoid turning a flood into a database flood.
@@ -810,6 +841,7 @@ need `Content-Type: application/json` and `X-Requested-With: key-scanner`.
 | Endpoint | Body | Result |
 | --- | --- | --- |
 | `POST /api/tls` | `{"mode":"live","target":"example.com"}` | TLS result |
+| `POST /api/tls` | `{"mode":"live","target":"example.com","deep":true}` | deep TLS result |
 | `POST /api/tls` | `{"mode":"paste","pem":"...","host":"example.com"}` | chain report |
 | `POST /api/ssh/host` | `{"target":"server:22"}` | host-key result |
 | `POST /api/ssh/key` | `{"key":"ssh-ed25519 AAAA..."}` | public-key result |
@@ -869,12 +901,17 @@ against hosts you control.
 ## Comparison with SSL Labs and DigiCert
 
 This tool is deliberately focused on certificate/key future-proofing and the
-private client audit trail. It is **not** a full SSL Labs simulation:
+private client audit trail. It is **not** a full SSL Labs simulation, even in
+deep mode:
 
-- No Heartbleed, ROBOT, CCS-injection, renegotiation, or client-simulation tests.
+- No Heartbleed, ROBOT, CCS-injection, renegotiation, TLS-compression, or real
+  browser/client fingerprint tests.
+- The deep client matrix uses Go TLS profiles, not browser handshake
+  fingerprints.
 - No Certificate Transparency log search (only embedded SCT presence) and no
   CAA/DNSSEC/SSHFP lookup.
-- No CRL download and no AIA/OCSP responder fetching; stapled OCSP is parsed.
+- No AIA intermediate fetching. Deep revocation fetches the CRL and OCSP URLs
+  advertised by the leaf certificate; it does not fetch missing intermediates.
 - No HSTS preload-list lookup; the header is parsed.
 - SSH host-key checks do not compare against a known_hosts trust store.
 
@@ -893,8 +930,12 @@ private request telemetry that public checkers do not give you.
   server's advertised KEX list; no session key is derived or captured.
 - Cipher enumeration uses one connection per TLS 1.2 suite. Some servers rate-limit
   or behave differently under many handshakes.
-- Certificate Transparency log searches and AIA/CRL fetching are not performed;
-  embedded SCT presence and stapled OCSP are checked.
+- Deep scans add more connections and can trigger rate limits or WAF rules on
+  heavily protected endpoints. Revocation fetches are public-only, including for
+  admin deep scans, and AIA intermediate fetching is not implemented.
+- Certificate Transparency log searches and AIA intermediate fetching are not
+  performed; embedded SCT presence and stapled OCSP are checked. Deep mode does
+  fetch the CRL and OCSP URLs explicitly advertised by the leaf certificate.
 - The SSH host probe performs key exchange only and aborts after the host key;
   it does not send a username or credentials, enumerate users, run commands, or
   transfer files.

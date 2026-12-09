@@ -334,6 +334,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 		"client_context":   s.cfg.ClientContext,
 		"scan_rate_hour":   s.cfg.ScanRatePerHour,
 		"scan_timeout_sec": int(s.cfg.ScanTimeout.Seconds()),
+		"deep_scan":        true,
 	})
 }
 
@@ -369,6 +370,7 @@ func (s *Server) apiTLS(w http.ResponseWriter, r *http.Request) {
 		Target string `json:"target"`
 		PEM    string `json:"pem"`
 		Host   string `json:"host"`
+		Deep   bool   `json:"deep"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		jsonError(w, http.StatusBadRequest, "invalid JSON request")
@@ -398,7 +400,7 @@ func (s *Server) apiTLS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.releaseScan()
-	result, err := tlsscan.Live(r.Context(), s.tlsGuard, strings.TrimSpace(input.Target), s.cfg.ScanTimeout)
+	result, err := tlsscan.LiveWithOptions(r.Context(), s.tlsGuard, strings.TrimSpace(input.Target), s.cfg.ScanTimeout, tlsscan.ScanOptions{Deep: input.Deep})
 	if err != nil {
 		state.Rec.Error = err.Error()
 		s.saveScan(r, state, "tls", strings.TrimSpace(input.Target), "", 0, "", nil, nil, 0, err.Error())
