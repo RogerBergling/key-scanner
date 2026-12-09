@@ -13,6 +13,42 @@
     });
   }
 
+  // Bulk scan selection and action guards.
+  const bulkForm = document.getElementById("scan-bulk-form");
+  if (bulkForm) {
+    const selectAll = document.getElementById("scan-select-all");
+    const boxes = Array.from(document.querySelectorAll(".scan-select"));
+    const count = document.getElementById("scan-selected-count");
+    const update = () => {
+      const selected = boxes.filter((b) => b.checked).length;
+      if (count) count.textContent = selected + " selected";
+      if (selectAll) {
+        selectAll.checked = boxes.length > 0 && selected === boxes.length;
+        selectAll.indeterminate = selected > 0 && selected < boxes.length;
+      }
+    };
+    if (selectAll) {
+      selectAll.addEventListener("change", () => {
+        boxes.forEach((b) => { b.checked = selectAll.checked; });
+        update();
+      });
+    }
+    boxes.forEach((b) => b.addEventListener("change", update));
+    update();
+    bulkForm.addEventListener("submit", (ev) => {
+      const selected = boxes.filter((b) => b.checked).length;
+      if (selected === 0) {
+        ev.preventDefault();
+        window.alert("Select at least one scan.");
+        return;
+      }
+      const action = ev.submitter && ev.submitter.value;
+      if (action === "delete" && !window.confirm("Delete the selected scans permanently?")) {
+        ev.preventDefault();
+      }
+    });
+  }
+
   // Fade success flashes without hiding errors.
   for (const flash of document.querySelectorAll(".ok-flash")) {
     setTimeout(() => { flash.style.transition = "opacity .4s"; flash.style.opacity = "0"; }, 4500);

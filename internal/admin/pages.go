@@ -182,6 +182,145 @@ func (s *Server) scanDetail(w http.ResponseWriter, r *http.Request, sess *store.
 	s.render(w, "scan_detail", data)
 }
 
+func (s *Server) scansBulk(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	ids := selectedScanIDs(r)
+	if len(ids) == 0 {
+		http.Redirect(w, r, "/scans?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	scans, err := s.store.GetScans(r.Context(), ids)
+	if err != nil {
+		http.Error(w, "scan selection unavailable", http.StatusInternalServerError)
+		return
+	}
+	if len(scans) == 0 {
+		http.Redirect(w, r, "/scans?err=notfound", http.StatusSeeOther)
+		return
+	}
+	switch r.FormValue("action") {
+	case "delete":
+		deleted := 0
+		for _, sc := range scans {
+			if err := s.store.DeleteScan(r.Context(), sc.ID); err == nil {
+				deleted++
+			}
+		}
+		s.audit(r, "scan_bulk_delete", fmt.Sprintf("deleted %d selected scans", deleted))
+		http.Redirect(w, r, "/scans?msg=deleted", http.StatusSeeOther)
+	case "export":
+		s.writeScanExport(w, scans)
+	case "report":
+		s.writeScanReport(w, scans)
+	default:
+		http.Redirect(w, r, "/scans?err=invalid-input", http.StatusSeeOther)
+	}
+}
+
+func selectedScanIDs(r *http.Request) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 40)
+	for _, id := range r.Form["ids"] {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) >= 200 {
+			break
+		}
+	}
+	return out
+}
+
+type exportScan struct {
+	ID         string          `json:"id"`
+	CreatedAt  time.Time       `json:"created_at"`
+	Kind       string          `json:"kind"`
+	Target     string          `json:"target"`
+	ClientIP   string          `json:"client_ip"`
+	ClientTag  string          `json:"client_tag"`
+	UserAgent  string          `json:"user_agent"`
+	Status     string          `json:"status"`
+	Grade      string          `json:"grade"`
+	Score      int             `json:"score"`
+	Summary    string          `json:"summary"`
+	DurationMS int64           `json:"duration_ms"`
+	Error      string          `json:"error"`
+	Note       string          `json:"note"`
+	Tags       string          `json:"tags"`
+	Findings   json.RawMessage `json:"findings"`
+	Result     json.RawMessage `json:"result"`
+}
+
+func (s *Server) writeScanExport(w http.ResponseWriter, scans []model.Scan) {
+	out := make([]exportScan, 0, len(scans))
+	for _, sc := range scans {
+		out = append(out, exportScan{
+			ID: sc.ID, CreatedAt: sc.CreatedAt, Kind: sc.Kind, Target: sc.Target,
+			ClientIP: sc.ClientIP, ClientTag: sc.ClientTag, UserAgent: sc.UserAgent,
+			Status: sc.Status, Grade: sc.Grade, Score: sc.Score, Summary: sc.Summary,
+			DurationMS: sc.DurationMS, Error: sc.Error, Note: sc.Note, Tags: sc.Tags,
+			Findings: rawJSON(sc.FindingsJSON), Result: rawJSON(sc.ResultJSON),
+		})
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
+		http.Error(w, "export failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="key-scanner-scans-%s.json"`, time.Now().UTC().Format("20060102-150405")))
+	_, _ = w.Write(buf.Bytes())
+}
+
+type reportScan struct {
+	Scan           model.Scan
+	Findings       []model.Finding
+	ClientReported bool
+}
+
+type scanReportData struct {
+	Generated time.Time
+	Version   string
+	Scans     []reportScan
+}
+
+func (s *Server) writeScanReport(w http.ResponseWriter, scans []model.Scan) {
+	data := scanReportData{Generated: time.Now().UTC(), Version: s.version}
+	for _, sc := range scans {
+		var findings []model.Finding
+		_ = json.Unmarshal([]byte(sc.FindingsJSON), &findings)
+		data.Scans = append(data.Scans, reportScan{
+			Scan:           sc,
+			Findings:       findings,
+			ClientReported: sc.Kind == "ssh-key" && strings.Contains(sc.ResultJSON, `"client_reported":true`),
+		})
+	}
+	var buf bytes.Buffer
+	if err := s.reportTmpl.ExecuteTemplate(&buf, "report", data); err != nil {
+		s.log.Error("render scan report", "error", err)
+		http.Error(w, "report failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="key-scanner-report-%s.html"`, time.Now().UTC().Format("20060102-150405")))
+	_, _ = w.Write(buf.Bytes())
+}
+
+func rawJSON(value string) json.RawMessage {
+	if !json.Valid([]byte(value)) {
+		return json.RawMessage("null")
+	}
+	return json.RawMessage(value)
+}
+
 func (s *Server) scanMeta(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)

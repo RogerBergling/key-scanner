@@ -302,7 +302,7 @@ func ocspFindings(info OCSPInfo, leaf *CertInfo) []model.Finding {
 	} else {
 		out = append(out, finding("ocsp.missing", "OCSP", "No OCSP response is stapled", "low", "warn",
 			"Stapling improves privacy and latency. Browsers fall back to fetching revocation data from the CA.",
-			"Enable OCSP stapling in the reverse proxy/server and verify it after certificate renewal."))
+			"HAProxy 2.8+: add `[ocsp-update on]` to a crt-list entry (not a bind option); HAProxy 3.0+ can use `ocsp-update.mode on` globally. Older versions need a deploy hook. Verify with `openssl s_client -status` after renewal."))
 	}
 	if leaf != nil && leaf.MustStaple && !info.Stapled {
 		out = append(out, finding("ocsp.must_staple", "OCSP", "Certificate requires must-staple but no response is stapled", "high", "fail",
@@ -322,7 +322,7 @@ func protocolFindings(protocols []ProtocolInfo) []model.Finding {
 	if old {
 		out = append(out, finding("tls.old", "TLS", "Deprecated TLS 1.0/1.1 is enabled", "high", "fail",
 			"TLS 1.0 and 1.1 are deprecated (RFC 8996), lack modern AEAD constructions, and fail PCI DSS and many security baselines.",
-			"Disable TLS 1.0 and 1.1. Require TLS 1.2+ and prefer TLS 1.3."))
+			"HAProxy: set `ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets`. Remove protocol exceptions and keep TLS 1.3 enabled."))
 	} else {
 		out = append(out, finding("tls.versions", "TLS", "No deprecated TLS versions were negotiated", "info", "pass", "TLS 1.2 and 1.3 only.", ""))
 	}
@@ -357,21 +357,21 @@ func cipherFindings(ciphers []CipherInfo) []model.Finding {
 	}
 	if len(weak) > 0 {
 		out = append(out, finding("tls.weak_cipher", "TLS", "Weak TLS 1.2 cipher suites are enabled", "critical", "fail",
-			"Supported weak suites: "+strings.Join(weak, ", ")+".", "Disable RC4, 3DES, DES, NULL, and EXPORT suites."))
+			"Supported weak suites: "+strings.Join(weak, ", ")+".", "HAProxy: set `ssl-default-bind-ciphers` to ECDHE + AES-GCM/ChaCha20 suites; remove RC4, 3DES, CBC-only, NULL, EXPORT, and non-PFS suites."))
 	} else {
 		out = append(out, finding("tls.no_weak_cipher", "TLS", "No weak TLS 1.2 cipher suites accepted", "info", "pass", fmt.Sprintf("%d modern suites accepted.", supported), ""))
 	}
 	if len(noForward) > 0 {
 		out = append(out, finding("cipher.forward", "TLS", "TLS 1.2 without forward secrecy is enabled", "high", "fail",
 			"Supported non-PFS suites: "+strings.Join(noForward, ", ")+". A stolen private key can decrypt past traffic.",
-			"Restrict TLS 1.2 to ECDHE/DHE suites and enable TLS 1.3."))
+			"HAProxy: use only ECDHE+AEAD suites in `ssl-default-bind-ciphers` and enable TLS 1.3. Remove RSA key-exchange suites."))
 	} else {
 		out = append(out, finding("cipher.forward_ok", "TLS", "All observed TLS 1.2 ciphers use forward secrecy", "info", "pass", "ECDHE/DHE only.", ""))
 	}
 	if len(noAEAD) > 0 {
 		out = append(out, finding("cipher.cbc", "TLS", "CBC-mode cipher suites are enabled", "medium", "warn",
 			"Supported non-AEAD suites: "+strings.Join(noAEAD, ", ")+". CBC has a long history of padding-oracle bugs.",
-			"Prefer AES-GCM and ChaCha20-Poly1305; disable CBC suites where clients allow it."))
+			"HAProxy: restrict `ssl-default-bind-ciphers` to AES-GCM and ChaCha20-Poly1305; remove CBC suites where clients allow it."))
 	}
 	return out
 }
@@ -392,7 +392,7 @@ func httpFindings(info *HTTPInfo, port int) []model.Finding {
 			out = append(out, finding("http.redirect", "HTTP", "HTTP redirects to HTTPS", "info", "pass", "Plain HTTP traffic is redirected to the encrypted origin.", ""))
 		} else {
 			out = append(out, finding("http.redirect", "HTTP", "Plain HTTP does not redirect to HTTPS", "medium", "fail",
-				fmt.Sprintf("http:// returned status %d.", info.HTTPStatus), "Redirect all HTTP requests to the same host over HTTPS with 301/308."))
+				fmt.Sprintf("http:// returned status %d.", info.HTTPStatus), "HAProxy: add a port-80 frontend with `http-request redirect scheme https code 308`."))
 		}
 	}
 	if info.HSTS.Present {
@@ -400,10 +400,10 @@ func httpFindings(info *HTTPInfo, port int) []model.Finding {
 		case info.HSTS.MaxAge < 15552000:
 			out = append(out, finding("hsts", "HTTP", "HSTS max-age is too short", "medium", "warn",
 				fmt.Sprintf("Strict-Transport-Security max-age is %d seconds; use at least 15552000 (180 days), ideally 31536000.", info.HSTS.MaxAge),
-				"Set max-age=31536000; includeSubDomains; preload once every subdomain is HTTPS-ready."))
+				"HAProxy: `http-response set-header Strict-Transport-Security \"max-age=31536000; includeSubDomains; preload\"` once every subdomain is HTTPS-ready."))
 		case !info.HSTS.IncludeSubDomain:
 			out = append(out, finding("hsts", "HTTP", "HSTS is present but does not include subdomains", "low", "warn",
-				"Without includeSubDomains, a subdomain can still downgrade or set cookies for the parent domain.", "Add includeSubDomains after confirming every subdomain supports HTTPS."))
+				"Without includeSubDomains, a subdomain can still downgrade or set cookies for the parent domain.", "HAProxy: add `includeSubDomains` after confirming every subdomain supports HTTPS; then rescan."))
 		default:
 			out = append(out, finding("hsts", "HTTP", "HSTS is enforced", "info", "pass",
 				fmt.Sprintf("max-age=%d%s%s.", info.HSTS.MaxAge, boolSuffix(info.HSTS.IncludeSubDomain, "; includeSubDomains"), boolSuffix(info.HSTS.Preload, "; preload")), ""))
@@ -411,7 +411,7 @@ func httpFindings(info *HTTPInfo, port int) []model.Finding {
 	} else {
 		out = append(out, finding("hsts", "HTTP", "HSTS is missing", "medium", "fail",
 			"Without Strict-Transport-Security, the first request can be downgraded or SSL-stripped.",
-			"Add Strict-Transport-Security: max-age=31536000; includeSubDomains; preload over HTTPS."))
+			"HAProxy: `http-response set-header Strict-Transport-Security \"max-age=31536000; includeSubDomains; preload\"` over HTTPS; preload only when all subdomains are ready."))
 	}
 	if info.HSTS.Present && info.HSTS.Preload && info.HSTS.MaxAge >= 31536000 && info.HSTS.IncludeSubDomain {
 		out = append(out, finding("hsts.preload", "HTTP", "HSTS is preload-ready", "info", "pass", "Long max-age, subdomains, and preload are set. Submit the domain at hstspreload.org if desired.", ""))
@@ -420,10 +420,10 @@ func httpFindings(info *HTTPInfo, port int) []model.Finding {
 	csp := info.Headers["Content-Security-Policy"]
 	if csp == "" {
 		out = append(out, finding("headers.csp", "Headers", "Content-Security-Policy is missing", "medium", "warn",
-			"CSP is the primary browser mitigation for cross-site scripting and injected third-party scripts.", "Deploy a restrictive CSP and test it in report-only mode first."))
+			"CSP is the primary browser mitigation for cross-site scripting and injected third-party scripts.", "Set CSP in HAProxy with `http-response set-header Content-Security-Policy ...`; tailor it to the app and test in report-only mode first."))
 	} else if strings.Contains(strings.ToLower(csp), "unsafe-inline") || strings.Contains(strings.ToLower(csp), "unsafe-eval") {
 		out = append(out, finding("headers.csp", "Headers", "Content-Security-Policy allows unsafe inline/eval", "low", "warn",
-			"unsafe-inline or unsafe-eval significantly weakens XSS protection.", "Remove unsafe-* and use nonces or hashes for scripts."))
+			"unsafe-inline or unsafe-eval significantly weakens XSS protection.", "Remove `unsafe-inline`/`unsafe-eval`; use nonces or hashes. Deploy the header in HAProxy after testing."))
 	} else {
 		out = append(out, finding("headers.csp", "Headers", "Content-Security-Policy is present", "info", "pass", truncate(csp, 160), ""))
 	}
@@ -432,29 +432,29 @@ func httpFindings(info *HTTPInfo, port int) []model.Finding {
 	frameCSP := strings.Contains(strings.ToLower(csp), "frame-ancestors")
 	if frame == "" && !frameCSP {
 		out = append(out, finding("headers.frame", "Headers", "Clickjacking protection is missing", "medium", "warn",
-			"Neither X-Frame-Options nor CSP frame-ancestors is set.", "Set X-Frame-Options: DENY (or SAMEORIGIN) and CSP frame-ancestors 'none'."))
+			"Neither X-Frame-Options nor CSP frame-ancestors is set.", "HAProxy: `http-response set-header X-Frame-Options DENY` plus `frame-ancestors 'none'` in the CSP."))
 	} else {
 		out = append(out, finding("headers.frame", "Headers", "Clickjacking protection is present", "info", "pass", frame+boolSuffix(frameCSP, " CSP frame-ancestors"), ""))
 	}
 
 	if !strings.EqualFold(info.Headers["X-Content-Type-Options"], "nosniff") {
 		out = append(out, finding("headers.nosniff", "Headers", "X-Content-Type-Options: nosniff is missing", "low", "warn",
-			"Without nosniff, some browsers may MIME-sniff responses and execute unexpected content.", "Send X-Content-Type-Options: nosniff."))
+			"Without nosniff, some browsers may MIME-sniff responses and execute unexpected content.", "HAProxy: `http-response set-header X-Content-Type-Options nosniff`."))
 	} else {
 		out = append(out, finding("headers.nosniff", "Headers", "MIME sniffing is disabled", "info", "pass", "nosniff is set.", ""))
 	}
 	ref := strings.ToLower(info.Headers["Referrer-Policy"])
 	if ref == "" {
 		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is missing", "low", "warn",
-			"The default policy can leak full URLs to third parties.", "Use strict-origin-when-cross-origin or no-referrer."))
+			"The default policy can leak full URLs to third parties.", "HAProxy: `http-response set-header Referrer-Policy strict-origin-when-cross-origin`."))
 	} else if ref == "unsafe-url" || ref == "no-referrer-when-downgrade" {
-		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is weak", "low", "warn", ref, "Use strict-origin-when-cross-origin or no-referrer."))
+		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is weak", "low", "warn", ref, "HAProxy: `http-response set-header Referrer-Policy strict-origin-when-cross-origin`."))
 	} else {
 		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is set", "info", "pass", ref, ""))
 	}
 	if info.Headers["Permissions-Policy"] == "" {
 		out = append(out, finding("headers.permissions", "Headers", "Permissions-Policy is missing", "low", "warn",
-			"Powerful browser features remain available to embedded content and scripts.", "Deny camera, microphone, geolocation, and other features you do not use."))
+			"Powerful browser features remain available to embedded content and scripts.", "HAProxy: `http-response set-header Permissions-Policy \"camera=(), microphone=(), geolocation=()\"` and deny unused features."))
 	}
 	if bannerLeaks(info.Server, info.PoweredBy) {
 		out = append(out, finding("server.banner", "Headers", "Server banner exposes software details", "low", "warn",

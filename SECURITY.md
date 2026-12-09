@@ -66,6 +66,10 @@ safe to expose through a TLS reverse proxy.
   is included in public responses beyond the scan result itself.
 - **Private material.** Private key markers are rejected in the browser, SSH API,
   CSR parser, and converter. PKCS#12 is refused. Do not weaken these checks.
+- **SSH host probe.** The live host-key check performs key exchange only and
+  aborts immediately after the host key, before user authentication. It does not
+  send a username or credentials. A firewall may still log a pre-auth TCP close;
+  that is not a login attempt.
 - **Browser security.** Strict CSP without inline script/style, no third-party
   requests, no application cookies, frame denial, no-referrer, nosniff,
   COOP/CORP, and no-store.
@@ -91,9 +95,13 @@ safe to expose through a TLS reverse proxy.
 - **Rendering.** All captured values are untrusted and HTML-escaped by
   `html/template`. No captured script executes in the admin UI. The admin CSP
   forbids inline script.
-- **Audit.** Login, logout, failed login, scan metadata/deletion, IP blocks,
-  domain exclusions, passkeys, and purge operations are recorded. Audit entries are not tamper-proof
-  against a local root attacker; ship them off-host if that matters.
+- **Audit.** Login, logout, failed login, scan metadata/deletion, bulk deletion,
+  IP blocks, domain exclusions, passkeys, and purge operations are recorded.
+  Audit entries are not tamper-proof against a local root attacker; ship them
+  off-host if that matters.
+- **Exports and reports.** Bulk JSON exports and HTML reports contain client
+  metadata, notes, tags, findings, and scan results. Download them only to
+  trusted systems and apply the same retention policy as the database.
 - **Data at rest.** SQLite file mode `0600`, directory `0700`. Disk encryption,
   volume permissions, and backups are the operator's responsibility.
 

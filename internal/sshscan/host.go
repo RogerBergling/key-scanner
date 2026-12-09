@@ -6,6 +6,7 @@ import (
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -173,7 +174,7 @@ func ScanHost(ctx context.Context, guard *netguard.Guard, raw string, timeout ti
 	if !connected {
 		return nil, fmt.Errorf("could not reach SSH service at %s: %s", target.Address(), strings.Join(probeErrors, "; "))
 	}
-	result.Notes = append(result.Notes, "Only key exchange and host-key algorithms were probed; no authentication, command, or file transfer was attempted.")
+	result.Notes = append(result.Notes, "Only key exchange and host-key algorithms were probed; the handshake aborts after the host key. No username, credentials, command, or file transfer was sent.")
 
 	if len(result.Keys) == 0 {
 		result.Findings = append(result.Findings, finding("ssh.no_hostkey", "Host", "No host key could be obtained", "critical", "fail",
@@ -191,6 +192,12 @@ func ScanHost(ctx context.Context, guard *netguard.Guard, raw string, timeout ti
 	result.Findings = sortSSHFindings(result.Findings)
 	return result, nil
 }
+
+// errHostKeyCaptured deliberately aborts the SSH handshake immediately after
+// the host key is received. It prevents x/crypto/ssh from sending a userauth
+// request, so the server does not log "Invalid user key-scanner" for every
+// algorithm probe. No password, key, or session is ever attempted.
+var errHostKeyCaptured = errors.New("host key captured")
 
 func probeHostKey(ctx context.Context, guard *netguard.Guard, target netguard.Target, algorithm string) (ssh.PublicKey, string, *KexInfo, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
@@ -212,7 +219,7 @@ func probeHostKey(ctx context.Context, guard *netguard.Guard, target netguard.Ta
 			HostKeyAlgorithms: []string{algorithm},
 			HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 				captured = key
-				return nil
+				return errHostKeyCaptured
 			},
 			ClientVersion: "SSH-2.0-key-scanner_1.0",
 			Timeout:       5 * time.Second,
@@ -410,14 +417,14 @@ func hostKeyFindings(keys []HostKeyInfo) []model.Finding {
 					fmt.Sprintf("RSA %d-bit %s", k.Bits, k.FingerprintSHA256), "Replace with Ed25519 or RSA 3072+."))
 			case k.Bits < 3072:
 				out = append(out, finding("ssh.host_rsa_legacy", "Host key", "RSA host key is not future-proof", "medium", "warn",
-					fmt.Sprintf("RSA %d-bit %s", k.Bits, k.FingerprintSHA256), "Prefer Ed25519; if RSA is required use 3072+."))
+					fmt.Sprintf("RSA %d-bit %s", k.Bits, k.FingerprintSHA256), "Generate an Ed25519 host key (`ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N \"\"`) and rotate it in; if RSA is required, use 3072/4096 bits. Update known_hosts after rotation."))
 			default:
 				out = append(out, finding("ssh.host_rsa", "Host key", fmt.Sprintf("RSA %d-bit host key offered", k.Bits), "info", "pass",
 					k.FingerprintSHA256, ""))
 			}
 		case k.Type == ssh.KeyAlgoDSA:
 			out = append(out, finding("ssh.host_dsa", "Host key", "DSA host key offered", "critical", "fail",
-				k.FingerprintSHA256, "Disable DSA and generate Ed25519 host keys."))
+				k.FingerprintSHA256, "Remove all `HostKey` lines for DSA, generate an Ed25519 host key with `ssh-keygen -t ed25519`, add it to `HostKey`, then reload sshd."))
 		}
 	}
 	for _, a := range algorithms {
@@ -425,15 +432,15 @@ func hostKeyFindings(keys []HostKeyInfo) []model.Finding {
 		case ssh.KeyAlgoRSA:
 			out = append(out, finding("ssh.host_rsa_sha1", "Algorithms", "SHA-1 ssh-rsa host-key algorithm is enabled", "high", "fail",
 				"The server still advertises ssh-rsa, which uses SHA-1 signatures. OpenSSH 8.8+ disables it by default.",
-				"Disable ssh-rsa in HostKeyAlgorithms and use rsa-sha2-256/512 or, better, Ed25519/ECDSA."))
+				"On the server, set `HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256` and remove `ssh-rsa`. Explicitly listing the modern algorithms disables the SHA-1 variant. Reload sshd and rescan."))
 		case ssh.KeyAlgoDSA:
 			out = append(out, finding("ssh.host_dsa_alg", "Algorithms", "DSA host-key algorithm is enabled", "critical", "fail",
-				"ssh-dss is obsolete and disabled in modern OpenSSH.", "Remove DSA host keys."))
+				"ssh-dss is obsolete and disabled in modern OpenSSH.", "Remove DSA `HostKey` entries and regenerate Ed25519/ECDSA host keys; DSA is disabled in modern OpenSSH."))
 		}
 	}
 	if !hasEd25519 && !hasECDSA {
 		out = append(out, finding("ssh.no_modern_hostkey", "Host key", "No Ed25519 or ECDSA host key offered", "medium", "warn",
-			"Only RSA host keys were found.", "Generate Ed25519 host keys and advertise them first."))
+			"Only RSA host keys were found.", "Generate an Ed25519 host key (`ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N \"\"`), add it to `HostKey`, and prefer it in `HostKeyAlgorithms`."))
 	}
 	return out
 }
@@ -465,15 +472,15 @@ func kexFindings(k KexInfo) []model.Finding {
 	}
 	if len(weakKex) > 0 {
 		out = append(out, finding("ssh.weak_kex", "KEX", "Weak key-exchange algorithms are enabled", "high", "fail",
-			uniqueJoin(weakKex), "Disable SHA-1/group1 key exchange; prefer curve25519-sha256, ecdh-*, and group16+ SHA-2."))
+			uniqueJoin(weakKex), "Set `KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512`; remove SHA-1 and group1."))
 	}
 	if len(weakEnc) > 0 {
 		out = append(out, finding("ssh.weak_cipher", "Ciphers", "Weak SSH ciphers are enabled", "high", "fail",
-			uniqueJoin(weakEnc), "Disable 3DES, RC4, Blowfish, CAST, and none; prefer chacha20-poly1305 and AES-GCM."))
+			uniqueJoin(weakEnc), "Set `Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com`; remove 3DES, RC4, Blowfish, CAST, and none."))
 	}
 	if len(weakMAC) > 0 {
 		out = append(out, finding("ssh.weak_mac", "MAC", "Weak SSH MACs are enabled", "medium", "warn",
-			uniqueJoin(weakMAC), "Disable MD5, truncated SHA-1, and UMAC-64; prefer encrypt-then-MAC SHA-2 or ChaCha20-Poly1305."))
+			uniqueJoin(weakMAC), "Set `MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com`; remove MD5, truncated SHA-1, and UMAC-64."))
 	}
 	if !containsAny(k.KexAlgorithms, "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256") {
 		out = append(out, finding("ssh.kex_modern", "KEX", "No modern elliptic-curve key exchange advertised", "low", "warn",

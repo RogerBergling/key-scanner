@@ -361,3 +361,20 @@ func escapeLike(v string) string {
 
 // Ensure model import is used even if future refactors remove direct usage.
 var _ = model.Scan{}
+
+// GetScans loads scans by ID, preserving the caller's order and skipping
+// missing rows. The admin caps the number of IDs before calling this.
+func (s *Store) GetScans(ctx context.Context, ids []string) ([]model.Scan, error) {
+	out := make([]model.Scan, 0, len(ids))
+	for _, id := range ids {
+		sc, err := s.GetScan(ctx, id)
+		if err != nil {
+			if IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, *sc)
+	}
+	return out, nil
+}

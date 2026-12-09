@@ -156,6 +156,11 @@ func PublicIndex() (*template.Template, error) {
 	return template.New("index.html").Funcs(Funcs).ParseFS(content, "templates/public_index.html")
 }
 
+// ReportTemplate parses the standalone selected-scan report.
+func ReportTemplate() (*template.Template, error) {
+	return template.New("report").Funcs(Funcs).ParseFS(content, "templates/admin_scan_report.html")
+}
+
 // LoginTemplate parses the admin login page.
 func LoginTemplate() (*template.Template, error) {
 	return template.New("login.html").Funcs(Funcs).ParseFS(content, "templates/admin_login.html")

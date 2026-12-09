@@ -54,8 +54,9 @@ Paste mode grades a PEM/DER chain without any outbound connection.
 - Supports OpenSSH authorized_keys, RFC4716, PKIX PEM, and raw SSH key blobs.
 - Flags DSA, RSA below 2048, RSA below 3072, `ssh-rsa`/SHA-1 guidance, comments
   containing email addresses, and authorized_keys options.
-- **Live host-key check.** The server performs SSH key exchange only — no
-  authentication, commands, or file transfer. It collects offered host keys,
+- **Live host-key check.** The server performs SSH key exchange only and aborts
+  immediately after receiving the host key, before user authentication. It
+  does not send a username, password, or key. It collects offered host keys,
   fingerprints, the SSH banner, KEX/cipher/MAC lists, and HASSH-style
   fingerprints. Private/loopback targets and non-allowed ports are refused.
 
@@ -83,6 +84,10 @@ Paste mode grades a PEM/DER chain without any outbound connection.
   Prometheus metrics.
 - **Domain exclusions:** admin-editable exact and wildcard patterns, checked
   before DNS resolution. IP-based abuse blocking remains separate.
+- **Bulk scan actions:** select individual scans or all scans on the page, then
+  export JSON, generate a printable report, or delete in bulk.
+- **Remediation playbook:** concrete OpenSSH and HAProxy fixes linked from the
+  findings, including a full [remediation guide](docs/remediation.md).
 - Password login plus optional WebAuthn passkeys. **Multiple RP domains are
   supported**: each hostname can have its own RP ID and origins, and passkeys
   are scoped to the RP ID where they were enrolled.
@@ -111,6 +116,29 @@ domain list.
 Domain exclusions are stored in SQLite and edited at runtime; there is no
 `.env` list to keep in sync.
 
+### Bulk scan actions
+
+On **Admin → Scans**, every row has a checkbox and the table header has a
+select-all control for the current page. The bulk bar can:
+
+- **Export JSON** — selected scans, including findings and parsed results.
+- **Report** — a printable standalone HTML report with findings and remediation.
+- **Delete selected** — permanent deletion with an audit entry and confirmation.
+
+The scan detail page has the same **Export JSON** and **Report** actions for one
+scan.
+
+### Remediation
+
+Findings include a remediation field, and the public **Remediation** tab gives
+copy-paste OpenSSH and HAProxy examples. The same playbook is in
+[`docs/remediation.md`](docs/remediation.md), including:
+
+- `ssh-rsa` removal, RSA 2048 rotation, and modern SSH KEX/cipher/MAC settings.
+- HAProxy TLS 1.2+ configuration, cipher lists, full-chain `crt` files, HSTS,
+  redirects, security headers, and OCSP guidance.
+- Verification commands for both TLS and SSH.
+
 ## Screenshots
 
 | Public TLS scan | Public SSH key analysis |
@@ -125,9 +153,13 @@ Domain exclusions are stored in SQLite and edited at runtime; there is no
 | --- | --- |
 | ![Admin login](docs/screenshots/admin-login.png) | ![Admin security](docs/screenshots/admin-security.png) |
 
-| Domain exclusions |
+| Domain exclusions | Bulk scan actions |
+| --- | --- |
+| ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) | ![Admin bulk scan actions](docs/screenshots/admin-scans.png) |
+
+| Remediation playbook |
 | --- |
-| ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) |
+| ![Public remediation playbook](docs/screenshots/public-remediation.png) |
 
 ### Client telemetry (admin only)
 
@@ -615,6 +647,9 @@ fallback. Passkeys require HTTPS (or localhost).
 - **No private keys.** Public key parsing happens in the browser; private key
   markers are rejected by the browser, the SSH API, the CSR parser, and the
   converter. PKCS#12 is refused.
+- **No SSH user authentication.** The live host-key probe aborts after key
+  exchange. It does not send a username, password, or key, so OpenSSH should not
+  log `Invalid user key-scanner` for new scans.
 - **No public result URLs.** Results are returned in the response and rendered
   in the browser. The persisted copy is only accessible on the admin listener.
 - **Browser hardening.** Strict CSP, no inline scripts/styles, no third-party
@@ -749,8 +784,9 @@ private request telemetry that public checkers do not give you.
   or behave differently under many handshakes.
 - Certificate Transparency log searches and AIA/CRL fetching are not performed;
   embedded SCT presence and stapled OCSP are checked.
-- The SSH host probe performs key exchange only; it does not attempt
-  authentication, enumerate users, run commands, or transfer files.
+- The SSH host probe performs key exchange only and aborts after the host key;
+  it does not send a username or credentials, enumerate users, run commands, or
+  transfer files.
 - The browser SSH parser is intentionally limited to common public-key formats.
   It does not parse OpenSSH certificates; use `ssh-keygen -L` locally for those.
 - This is a single-admin application, not a multi-tenant account system.

@@ -22,6 +22,7 @@
       <button class="tab" data-tab="ssh" type="button">SSH keys</button>
       <button class="tab" data-tab="certs" type="button">CSR &amp; certs</button>
       <button class="tab" data-tab="convert" type="button">Convert</button>
+      <button class="tab" data-tab="remediation" type="button">Remediation</button>
       <button class="tab" data-tab="guides" type="button">Guides</button>
     </nav>
     <span class="header-badge" title="Results are generated for you; collected client metadata is only visible in the private admin app.">public scanner</span>
@@ -289,6 +290,131 @@ openssl req -in example.csr -noout -text</code></pre>
         </div>
         <p class="fine">Use a disposable directory, keep private keys at mode 600, and prefer your local OpenSSL. The reputable online checkers linked in the Guides tab are fine for public certificates, never for private keys.</p>
       </article>
+    </section>
+
+    <section class="panel" id="tab-remediation" aria-labelledby="remediation-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">fix the findings</p>
+          <h2 id="remediation-heading">Remediation playbook</h2>
+          <p class="sub">What to change after a finding, with concrete OpenSSH and HAProxy examples. Apply changes on a test endpoint first and keep a rollback path.</p>
+        </div>
+        <span class="pill">actionable</span>
+      </div>
+
+      <div class="guide-grid">
+        <article class="card guide">
+          <p class="eyebrow">ssh · host keys</p>
+          <h3>Disable <code>ssh-rsa</code> and rotate RSA 2048</h3>
+          <ol>
+            <li>Generate an Ed25519 host key:
+              <pre><code>ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ""</code></pre>
+            </li>
+            <li>Advertise only modern host-key algorithms in <code>/etc/ssh/sshd_config</code>:
+              <pre><code>HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256</code></pre>
+              This keeps an RSA key usable with SHA-2 signatures but stops advertising the SHA-1 <code>ssh-rsa</code> algorithm.
+            </li>
+            <li>Validate and reload:
+              <pre><code>sshd -t
+systemctl reload sshd</code></pre>
+            </li>
+            <li>Update client trust after rotating the host key:
+              <pre><code>ssh-keygen -R ssh.example.com
+ssh-keyscan -t ed25519,ecdsa,rsa ssh.example.com &gt;&gt; ~/.ssh/known_hosts</code></pre>
+            </li>
+          </ol>
+          <p class="notice">If RSA is mandatory, use a 3072/4096-bit RSA host key and keep only <code>rsa-sha2-512,rsa-sha2-256</code>. Remove the old 2048-bit key from <code>HostKey</code> after clients have rotated trust.</p>
+          <p class="fine">UDM/UniFi OS may manage <code>sshd_config</code> and regenerate host keys on firmware upgrade. Use supported device configuration or vendor guidance, and verify the offered algorithms with the SSH tab afterward.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">ssh · algorithms</p>
+          <h3>KEX, ciphers, MACs, and passwords</h3>
+          <pre><code># /etc/ssh/sshd_config
+KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
+PasswordAuthentication no
+PubkeyAuthentication yes
+PermitRootLogin prohibit-password</code></pre>
+          <p class="fine">Remove SHA-1 KEX, group1, 3DES, RC4, Blowfish, CAST, CBC-only suites, MD5 MACs, and truncated SHA-1 MACs. Keep at least one modern algorithm every supported client can negotiate.</p>
+          <p class="notice">The live SSH check now stops immediately after the host-key exchange, before user authentication. It does not send a username or password. If the firewall still records a pre-auth TCP close, that is a KEX-only connection, not a login attempt.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">tls · haproxy</p>
+          <h3>HAProxy baseline for web services</h3>
+          <pre><code>global
+  ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+  ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256
+  ssl-default-bind-ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256
+
+frontend fe_http
+  bind *:80
+  http-request redirect scheme https code 308
+
+frontend fe_https
+  bind *:443 ssl crt /etc/haproxy/certs/site.pem alpn h2,http/1.1
+  http-response set-header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+  http-response set-header X-Content-Type-Options nosniff
+  http-response set-header X-Frame-Options DENY
+  http-response set-header Referrer-Policy strict-origin-when-cross-origin
+  http-response set-header Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  default_backend be_web</code></pre>
+          <p class="fine">Build <code>site.pem</code> as <code>cat fullchain.pem privkey.pem &gt; site.pem</code>, mode 600. Run <code>haproxy -c -f /etc/haproxy/haproxy.cfg</code> before reloading. Add CSP separately, matched to the application.</p>
+          <p class="fine">For OCSP stapling, use a <code>crt-list</code> entry with <code>[ocsp-update on]</code> (HAProxy 2.8+) instead of a plain <code>crt</code> bind option; HAProxy 3.0+ can set <code>ocsp-update.mode on</code> globally.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">tls · findings</p>
+          <h3>Finding → fix</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Finding</th><th>What to do</th></tr></thead>
+              <tbody>
+                <tr><td>TLS 1.0/1.1 enabled</td><td>Require TLS 1.2+ in the proxy: HAProxy <code>ssl-default-bind-options ssl-min-ver TLSv1.2</code>. Remove old protocol exceptions.</td></tr>
+                <tr><td>Weak TLS 1.2 cipher / no PFS</td><td>Use ECDHE + AES-GCM/ChaCha20 only. Remove RSA-kex, CBC-only, RC4, 3DES, NULL, EXPORT.</td></tr>
+                <tr><td>Chain not trusted / incomplete</td><td>Serve leaf + intermediates. HAProxy <code>crt</code> file must contain leaf first, then intermediates, then private key. Verify with <code>openssl verify</code>.</td></tr>
+                <tr><td>Weak key / SHA-1 signature</td><td>Reissue with ECDSA P-256/Ed25519 or RSA 3072+, SHA-256 or stronger.</td></tr>
+                <tr><td>Expiry / long lifetime</td><td>Use 90 days or less; automate ACME and reload HAProxy after renewal.</td></tr>
+                <tr><td>HSTS missing/short</td><td>Set a long HSTS header over HTTPS; add <code>includeSubDomains; preload</code> only when every subdomain is HTTPS.</td></tr>
+                <tr><td>HTTP → HTTPS missing</td><td>Redirect on the port-80 frontend with 308.</td></tr>
+                <tr><td>CSP/frame/nosniff/referrer/permissions</td><td>Set the headers in HAProxy and tailor CSP to the application.</td></tr>
+                <tr><td>OCSP not stapled</td><td>HAProxy 2.8+ requires a <code>crt-list</code> entry with <code>[ocsp-update on]</code> (not a <code>bind</code> option); HAProxy 3.0+ can use <code>ocsp-update.mode on</code> globally. Older versions need a deploy hook. Verify after renewal.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">tls · verification</p>
+          <h3>Verify the fix, not just the config</h3>
+          <pre><code># Chain and served certificates
+openssl s_client -connect example.com:443 -servername example.com -showcerts
+openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem
+
+# SSH host key and algorithm probe
+ssh-keyscan -t ed25519,ecdsa,rsa example.com
+ssh -Q HostKeyAlgorithms
+ssh -Q KexAlgorithms</code></pre>
+          <p class="fine">After a change, rescan the target here. For UDM/UniFi, also check that firmware or device configuration did not re-enable <code>ssh-rsa</code>.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">reference</p>
+          <h3>Keep the change reversible</h3>
+          <ul>
+            <li>Back up <code>sshd_config</code> and the HAProxy config before editing.</li>
+            <li>Keep the old certificate/key available until the new one is verified.</li>
+            <li>Reload, do not restart, where supported; keep an out-of-band console for SSH changes.</li>
+            <li>Test from a second client before closing your current session.</li>
+            <li>Rescan and confirm the specific finding is gone.</li>
+          </ul>
+          <p class="fine"><a href="https://github.com/RogerBergling/key-scanner/blob/main/docs/remediation.md" target="_blank" rel="noopener noreferrer">Full remediation guide on GitHub</a></p>
+        </article>
+      </div>
     </section>
 
     <section class="panel" id="tab-guides" aria-labelledby="guides-heading">

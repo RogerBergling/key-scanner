@@ -1,0 +1,154 @@
+{{define "report"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>key-scanner report</title>
+  <style>
+    :root { color-scheme: light; --ink:#14211d; --muted:#52645e; --line:#d8e4df; --mint:#087a5b; --red:#a51d2d; --amber:#8a5a00; --blue:#1d4f91; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f8f6; color: var(--ink); font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { width: min(1000px, calc(100% - 32px)); margin: 28px auto 50px; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { font-size: 34px; letter-spacing: -.04em; margin-bottom: 4px; }
+    h2 { font-size: 22px; letter-spacing: -.02em; margin: 30px 0 12px; }
+    h3 { font-size: 16px; margin: 0 0 6px; }
+    .eyebrow { color: var(--mint); font: 11px ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; }
+    .meta { color: var(--muted); font-size: 12px; }
+    .scan { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin: 14px 0; break-inside: avoid; }
+    .scan-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+    .target { font-family: ui-monospace, monospace; font-size: 17px; overflow-wrap: anywhere; }
+    .grade { display: inline-block; min-width: 44px; text-align: center; padding: 5px 8px; border-radius: 7px; font: 700 16px ui-monospace, monospace; background: #e5f5ee; color: var(--mint); }
+    .grade-a { background:#d9f7c8; color:#23510b; } .grade-b { background:#e9f3bd; color:#3d4d0a; } .grade-c { background:#fff0c2; color:#6b4a00; } .grade-d,.grade-e,.grade-f { background:#ffe0df; color:var(--red); }
+    .finding { border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; margin: 8px 0; }
+    .finding-title { display: flex; gap: 8px; align-items: baseline; font-weight: 600; }
+    .sev { font: 9px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; padding: 2px 6px; border-radius: 999px; background:#eef4f1; color:var(--muted); }
+    .sev-critical,.sev-high { background:#ffe1e3; color:var(--red); } .sev-medium { background:#fff1c8; color:var(--amber); } .sev-low { background:#e7f0ff; color:var(--blue); }
+    .detail { color: var(--muted); font-size: 12px; margin: 5px 0 0; }
+    .fix { border-left: 3px solid var(--mint); padding-left: 9px; color: var(--ink); font-size: 12px; margin-top: 7px; }
+    table { width: 100%; border-collapse: collapse; background:#fff; border: 1px solid var(--line); margin: 10px 0 18px; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font: 10px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
+    tr:last-child td { border-bottom: 0; }
+    pre { background:#0b1a15; color:#d9f5e9; border-radius: 8px; padding: 13px; overflow-x: auto; font: 11px/1.6 ui-monospace, monospace; white-space: pre-wrap; }
+    code { font-family: ui-monospace, monospace; }
+    .note { color: var(--muted); font-size: 12px; }
+    @media print { body { background:#fff; } main { width:100%; margin:0; } .scan { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">private admin report</p>
+  <h1>key-scanner report</h1>
+  <p class="meta">Generated {{fmtTime .Generated}} · key-scanner {{.Version}} · {{len .Scans}} scan(s)</p>
+  <p class="note">This report contains private scan history. Handle it as sensitive operational data.</p>
+
+  <h2>Selected scans</h2>
+  {{range .Scans}}
+  <section class="scan">
+    <div class="scan-head">
+      <div>
+        <div class="target">{{.Scan.Target}}</div>
+        <div class="meta">{{kindLabel .Scan.Kind}} · {{fmtTime .Scan.CreatedAt}} · client {{.Scan.ClientIP}} · {{durationMS .Scan.DurationMS}}{{if .Scan.ClientTag}} · tag {{.Scan.ClientTag}}{{end}}</div>
+      </div>
+      <span class="grade {{gradeClass .Scan.Grade}}">{{if .Scan.Grade}}{{.Scan.Grade}}{{else}}—{{end}}</span>
+    </div>
+    <p><strong>{{.Scan.Summary}}</strong></p>
+    {{if .Scan.Error}}<p class="fix"><strong>Error:</strong> {{.Scan.Error}}</p>{{end}}
+    {{if .ClientReported}}<p class="note"><strong>Client-reported SSH result — not server-verified.</strong></p>{{end}}
+    {{if .Scan.Note}}<p class="note"><strong>Note:</strong> {{.Scan.Note}}</p>{{end}}
+    {{if .Scan.Tags}}<p class="note"><strong>Tags:</strong> {{.Scan.Tags}}</p>{{end}}
+    {{if .Findings}}
+    <h3>Findings</h3>
+    {{range .Findings}}
+    <div class="finding">
+      <div class="finding-title"><span class="sev {{severityClass .Severity}}">{{if eq .Status "pass"}}pass{{else}}{{.Severity}}{{end}}</span>{{.Title}}</div>
+      {{if .Detail}}<p class="detail">{{.Detail}}</p>{{end}}
+      {{if .Fix}}<p class="fix"><strong>Remediation:</strong> {{.Fix}}</p>{{end}}
+    </div>
+    {{end}}
+    {{else}}<p class="note">No findings recorded.</p>{{end}}
+  </section>
+  {{else}}<p class="note">No scans were selected.</p>{{end}}
+
+  <h2>Remediation playbook</h2>
+  <p class="note">These are the standard fixes for the most common findings. Apply changes on a test endpoint first.</p>
+
+  <h3>TLS / HTTPS findings</h3>
+  <table>
+    <thead><tr><th>Finding</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>TLS 1.0 / 1.1 enabled</td><td>Require TLS 1.2+. HAProxy: <code>ssl-default-bind-options ssl-min-ver TLSv1.2</code>.</td></tr>
+      <tr><td>Weak TLS 1.2 ciphers / no forward secrecy</td><td>Use ECDHE + AEAD only. HAProxy: set <code>ssl-default-bind-ciphers</code> to ECDHE-GCM/CHACHA suites and remove RSA-kex/CBC suites.</td></tr>
+      <tr><td>Chain not trusted / incomplete</td><td>Serve leaf + all intermediates. HAProxy <code>crt</code> file: leaf first, then intermediates, then private key; verify with <code>openssl verify</code>.</td></tr>
+      <tr><td>Weak key / SHA-1 signature</td><td>Reissue with ECDSA P-256/Ed25519 or RSA 3072+, SHA-256+.</td></tr>
+      <tr><td>Certificate expiry / lifetime</td><td>Use 90 days or less and automate renewal (ACME/certbot/cert-manager); reload HAProxy after renewal.</td></tr>
+      <tr><td>HSTS missing/short</td><td>HAProxy: <code>http-response set-header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"</code> only when all subdomains are HTTPS.</td></tr>
+      <tr><td>HTTP → HTTPS missing</td><td>HAProxy frontend on port 80: <code>http-request redirect scheme https code 308</code>.</td></tr>
+      <tr><td>CSP / frame / nosniff / referrer / permissions headers</td><td>Set them in HAProxy with <code>http-response set-header</code>; match CSP to the application.</td></tr>
+      <tr><td>OCSP not stapled</td><td>HAProxy 2.8+: use a crt-list entry with <code>[ocsp-update on]</code> (not a bind option). HAProxy 3.0+: <code>ocsp-update.mode on</code>. Older versions: deploy hook and reload; verify after renewal.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>HAProxy example</h3>
+  <pre>global
+  ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+  ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256
+  ssl-default-bind-ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256
+
+frontend fe_http
+  bind *:80
+  http-request redirect scheme https code 308
+
+frontend fe_https
+  bind *:443 ssl crt /etc/haproxy/certs/site.pem alpn h2,http/1.1
+  http-response set-header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+  http-response set-header X-Content-Type-Options nosniff
+  http-response set-header X-Frame-Options DENY
+  http-response set-header Referrer-Policy strict-origin-when-cross-origin
+  http-response set-header Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  default_backend be_web</pre>
+  <p class="note">Build <code>site.pem</code> as <code>cat fullchain.pem privkey.pem &gt; site.pem</code>, keep it mode 600, run <code>haproxy -c -f /etc/haproxy/haproxy.cfg</code>, then reload. Add CSP separately, matched to the app. For OCSP, use a <code>crt-list</code> entry with <code>[ocsp-update on]</code> (2.8+) or global <code>ocsp-update.mode on</code> (3.0+).</p>
+
+  <h3>SSH findings</h3>
+  <table>
+    <thead><tr><th>Finding</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td><code>ssh-rsa</code> / SHA-1 host-key algorithm</td><td>Generate Ed25519/ECDSA host keys; remove <code>ssh-rsa</code> from <code>HostKeyAlgorithms</code>. Keep <code>rsa-sha2-512/256</code> only if RSA is required.</td></tr>
+      <tr><td>RSA 2048 host key</td><td>Rotate to Ed25519 or RSA 3072/4096; update known_hosts and client pinning.</td></tr>
+      <tr><td>DSA host key</td><td>Remove DSA and generate Ed25519; reload sshd.</td></tr>
+      <tr><td>Weak KEX / ciphers / MACs</td><td>Use curve25519/ECDH, ChaCha20-Poly1305/AES-GCM, and ETM SHA-2; remove SHA-1, group1, 3DES, RC4, CBC-only, MD5.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>OpenSSH example</h3>
+  <pre># Generate a modern host key
+ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ""
+
+# /etc/ssh/sshd_config
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256
+KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
+PasswordAuthentication no
+PubkeyAuthentication yes
+
+# Validate and reload
+sshd -t
+systemctl reload sshd</pre>
+  <p class="note">On UniFi/UDM, sshd configuration may be firmware-managed. Use supported device configuration or vendor guidance; do not blindly edit system files that firmware overwrites.</p>
+
+  <h3>Verify after remediation</h3>
+  <pre># TLS
+openssl s_client -connect example.com:443 -servername example.com -showcerts
+openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem
+
+# SSH host key and algorithms
+ssh-keyscan -t ed25519,ecdsa,rsa example.com
+ssh -Q HostKeyAlgorithms
+ssh -Q KexAlgorithms</pre>
+</main>
+</body>
+</html>{{end}}

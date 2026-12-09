@@ -14,6 +14,12 @@
   <div class="head-actions">
     <a class="btn" href="/scans">Back</a>
     <a class="btn" href="/traffic?q={{urlquery .Scan.ClientIP}}">Client traffic</a>
+    <form method="post" action="/scans/bulk" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="ids" value="{{.Scan.ID}}">
+      <button class="btn" type="submit" name="action" value="export">Export JSON</button>
+      <button class="btn" type="submit" name="action" value="report">Report</button>
+    </form>
     <form method="post" action="/scans/{{.Scan.ID}}/delete" data-confirm="Delete this scan permanently?" data-confirm-word="delete">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <button class="btn danger" type="submit">Delete scan</button>

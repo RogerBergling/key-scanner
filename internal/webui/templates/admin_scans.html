@@ -37,25 +37,36 @@
 
 <section class="card">
   {{if .Scans}}
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Grade</th><th>Kind</th><th>Target</th><th>Client</th><th>When</th><th>Duration</th><th>Summary</th><th></th></tr></thead>
-      <tbody>
-        {{range .Scans}}
-        <tr class="{{if .Starred}}starred{{end}}">
-          <td>{{template "gradeBadge" (or .Grade "—")}}</td>
-          <td><span class="pill">{{kindLabel .Kind}}</span></td>
-          <td><a class="mono break" href="/scans/{{.ID}}">{{.Target}}</a>{{if .Starred}} <span class="star">★</span>{{end}}</td>
-          <td class="mono">{{.ClientIP}}</td>
-          <td class="quiet">{{fmtTime .CreatedAt}}</td>
-          <td class="quiet">{{durationMS .DurationMS}}</td>
-          <td class="trunc">{{short .Summary 100}}</td>
-          <td><a class="btn small" href="/scans/{{.ID}}">Open</a></td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-  </div>
+  <form method="post" action="/scans/bulk" id="scan-bulk-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="bulk-bar">
+      <span class="bulk-label">Bulk actions</span>
+      <button class="btn small" type="submit" name="action" value="export">Export JSON</button>
+      <button class="btn small" type="submit" name="action" value="report">Report</button>
+      <button class="btn small danger" type="submit" name="action" value="delete">Delete selected</button>
+      <span class="quiet" id="scan-selected-count">0 selected</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th class="select-col"><input type="checkbox" id="scan-select-all" aria-label="Select all scans on this page"></th><th>Grade</th><th>Kind</th><th>Target</th><th>Client</th><th>When</th><th>Duration</th><th>Summary</th><th></th></tr></thead>
+        <tbody>
+          {{range .Scans}}
+          <tr class="{{if .Starred}}starred{{end}}">
+            <td class="select-col"><input class="scan-select" type="checkbox" name="ids" value="{{.ID}}" aria-label="Select {{.Target}}"></td>
+            <td>{{template "gradeBadge" (or .Grade "—")}}</td>
+            <td><span class="pill">{{kindLabel .Kind}}</span></td>
+            <td><a class="mono break" href="/scans/{{.ID}}">{{.Target}}</a>{{if .Starred}} <span class="star">★</span>{{end}}</td>
+            <td class="mono">{{.ClientIP}}</td>
+            <td class="quiet">{{fmtTime .CreatedAt}}</td>
+            <td class="quiet">{{durationMS .DurationMS}}</td>
+            <td class="trunc">{{short .Summary 100}}</td>
+            <td><a class="btn small" href="/scans/{{.ID}}">Open</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </form>
   <div class="pager">
     <span class="quiet">page {{.Page}} / {{.Pages}}</span>
     <div>

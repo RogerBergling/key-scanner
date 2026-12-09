@@ -36,17 +36,18 @@ const (
 
 // Server is the admin application.
 type Server struct {
-	cfg       *config.Config
-	store     *store.Store
-	log       *slog.Logger
-	templates map[string]*template.Template
-	loginTmpl *template.Template
-	mux       *http.ServeMux
-	login     *ratelimit.Login
-	waLimit   *ratelimit.Limiter
-	rateLimit *ratelimit.Limiter
-	version   string
-	started   time.Time
+	cfg        *config.Config
+	store      *store.Store
+	log        *slog.Logger
+	templates  map[string]*template.Template
+	loginTmpl  *template.Template
+	reportTmpl *template.Template
+	mux        *http.ServeMux
+	login      *ratelimit.Login
+	waLimit    *ratelimit.Limiter
+	rateLimit  *ratelimit.Limiter
+	version    string
+	started    time.Time
 }
 
 // New constructs the admin server.
@@ -59,18 +60,23 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 	if err != nil {
 		return nil, err
 	}
+	reportTmpl, err := webui.ReportTemplate()
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
-		cfg:       cfg,
-		store:     st,
-		log:       log,
-		templates: tmpls,
-		loginTmpl: loginTmpl,
-		mux:       http.NewServeMux(),
-		login:     ratelimit.NewLogin(cfg.AdminLoginMaxFailed, cfg.AdminLoginWindow),
-		waLimit:   ratelimit.New(60, 5*time.Minute),
-		rateLimit: ratelimit.New(600, time.Minute),
-		version:   version,
-		started:   time.Now(),
+		cfg:        cfg,
+		store:      st,
+		log:        log,
+		templates:  tmpls,
+		loginTmpl:  loginTmpl,
+		reportTmpl: reportTmpl,
+		mux:        http.NewServeMux(),
+		login:      ratelimit.NewLogin(cfg.AdminLoginMaxFailed, cfg.AdminLoginWindow),
+		waLimit:    ratelimit.New(60, 5*time.Minute),
+		rateLimit:  ratelimit.New(600, time.Minute),
+		version:    version,
+		started:    time.Now(),
 	}
 	s.routes()
 	return s, nil
@@ -93,6 +99,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /{$}", s.withSession(s.dashboard))
 	s.mux.HandleFunc("GET /scans", s.withSession(s.scansPage))
+	s.mux.HandleFunc("POST /scans/bulk", s.withSession(s.scansBulk))
 	s.mux.HandleFunc("GET /scans/{id}", s.withSession(s.scanDetail))
 	s.mux.HandleFunc("POST /scans/{id}/meta", s.withSession(s.scanMeta))
 	s.mux.HandleFunc("POST /scans/{id}/delete", s.withSession(s.scanDelete))

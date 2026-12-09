@@ -345,3 +345,17 @@ input::placeholder, textarea::placeholder { color: #48615a; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; scroll-behavior: auto !important; }
 }
+
+.bulk-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  padding: 0 0 12px; margin-bottom: 2px; border-bottom: 1px solid var(--line);
+}
+.bulk-label {
+  color: var(--faint); font-family: var(--mono); font-size: 9px;
+  letter-spacing: .12em; text-transform: uppercase; margin-right: 4px;
+}
+.bulk-bar .quiet { margin-left: auto; font-family: var(--mono); font-size: 10px; }
+.select-col { width: 32px; text-align: center; }
+.select-col input { accent-color: var(--mint-2); width: 14px; height: 14px; }
+
+.head-actions form.inline { display: inline-flex; gap: 6px; align-items: center; }
