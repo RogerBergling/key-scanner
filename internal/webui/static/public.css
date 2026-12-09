@@ -348,3 +348,11 @@ td code { word-break: break-all; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Certificate trust path */
+.chain-path { display: grid; gap: 0; margin: 14px 0; }
+.chain-node { border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; background: rgba(3,12,9,.35); }
+.chain-node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.chain-role { color: var(--mint); font-family: var(--mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
+.chain-subject { margin-top: 4px; font-size: 13px; font-weight: 560; overflow-wrap: anywhere; }
+.chain-arrow { text-align: center; color: var(--faint); font-size: 15px; line-height: 1.5; }

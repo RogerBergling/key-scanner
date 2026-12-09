@@ -214,6 +214,28 @@
     return list;
   }
 
+  function chainCN(dn) {
+    const m = String(dn || "").match(/(?:^|,)\s*CN=([^,]+)/);
+    return m ? m[1] : (dn || "certificate");
+  }
+
+  function renderTrustPath(path) {
+    const wrap = h("div", "chain-path");
+    (path || []).forEach((cert, i) => {
+      if (i) wrap.appendChild(h("div", "chain-arrow", "↓"));
+      const role = cert.source === "leaf" ? "server certificate" : (cert.is_ca ? (cert.source === "root" ? "root CA" : "CA certificate") : "certificate");
+      const node = h("div", "chain-node");
+      const head = h("div", "chain-node-head");
+      head.appendChild(h("span", "chain-role", role));
+      if (cert.self_signed) head.appendChild(badge(cert.is_ca ? "self-signed root" : "self-signed leaf", cert.is_ca ? "sev-info" : "sev-critical"));
+      node.appendChild(head);
+      node.appendChild(h("div", "chain-subject", chainCN(cert.subject)));
+      node.appendChild(h("div", "fine mono", cert.subject || ""));
+      wrap.appendChild(node);
+    });
+    return wrap;
+  }
+
   function certCard(cert) {
     const card = h("div", "cert-card");
     const head = h("div", "cert-head");
@@ -265,6 +287,9 @@
     ));
     if (data.trust_error) {
       frag.appendChild(section("Trust error", h("p", "muted", data.trust_error)));
+    }
+    if (data.trust_path && data.trust_path.length) {
+      frag.appendChild(section("Trust path", renderTrustPath(data.trust_path), h("p", "fine", "Root CA → intermediate CA(s) → server certificate. Root CAs are self-signed by design.")));
     }
     frag.appendChild(section("Findings", renderFindings(data.findings)));
     frag.appendChild(section("Certificate chain", renderCertChain(data.chain)));
@@ -392,6 +417,10 @@
       frag.appendChild(renderDeep(data.deep));
     }
     frag.appendChild(section("Findings", renderFindings(data.findings)));
+
+    if (data.trust_path && data.trust_path.length) {
+      frag.appendChild(section("Trust path", renderTrustPath(data.trust_path), h("p", "fine", "Root CA → intermediate CA(s) → server certificate. Root CAs are self-signed by design.")));
+    }
 
     if (data.certificate) {
       const leafBox = h("div", "cert-stack");

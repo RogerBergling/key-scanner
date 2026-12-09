@@ -92,6 +92,7 @@ func LiveWithOptions(ctx context.Context, guard *netguard.Guard, raw string, tim
 	report := AnalyzeCertificates(base.PeerCertificates, target.Host)
 	result.Certificate = report.Leaf
 	result.Chain = report.Chain
+	result.TrustPath = report.TrustPath
 	result.Trusted = report.Trusted
 	result.TrustError = report.TrustError
 	result.VerifiedBy = report.VerifiedBy

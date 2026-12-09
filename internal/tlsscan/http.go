@@ -32,9 +32,7 @@ func ProbeHTTP(ctx context.Context, guard *netguard.Guard, target netguard.Targe
 		} else {
 			info.HTTPStatus = httpResult.status
 			info.HTTPLocation = httpResult.header.Get("Location")
-			if isHTTPSRedirect(httpResult.status, info.HTTPLocation, target.Host) {
-				info.RedirectToHTTPS = true
-			}
+			info.RedirectToHTTPS = strings.HasPrefix(strings.ToLower(httpResult.finalURL), "https://")
 		}
 	}
 
@@ -50,9 +48,6 @@ func ProbeHTTP(ctx context.Context, guard *netguard.Guard, target netguard.Targe
 	info.FinalURL = httpsResult.finalURL
 	if httpsResult.tlsState != nil {
 		info.FinalURL = httpsResult.finalURL
-	}
-	if strings.HasPrefix(httpsResult.finalURL, "https://") && target.Port == 443 {
-		info.RedirectToHTTPS = true
 	}
 	info.Server = httpsResult.header.Get("Server")
 	info.PoweredBy = httpsResult.header.Get("X-Powered-By")
@@ -122,7 +117,7 @@ func fetch(ctx context.Context, guard *netguard.Guard, scheme, host string, port
 		},
 	}
 
-	u := &url.URL{Scheme: scheme, Host: net.JoinHostPort(host, strconv.Itoa(port)), Path: "/"}
+	u := &url.URL{Scheme: scheme, Host: requestHost(scheme, host, port), Path: "/"}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
@@ -141,6 +136,18 @@ func fetch(ctx context.Context, guard *netguard.Guard, scheme, host string, port
 		finalURL: resp.Request.URL.String(),
 		tlsState: resp.TLS,
 	}, nil
+}
+
+func requestHost(scheme, host string, port int) string {
+	host = strings.Trim(host, "[]")
+	defaultPort := (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+	if defaultPort {
+		if strings.Contains(host, ":") {
+			return "[" + host + "]"
+		}
+		return host
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func parseHSTS(raw string) HSTSInfo {
@@ -204,17 +211,4 @@ func parseCookies(lines []string) []CookieInfo {
 		out = append(out, c)
 	}
 	return out
-}
-
-func isHTTPSRedirect(status int, location, host string) bool {
-	switch status {
-	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-	default:
-		return false
-	}
-	u, err := url.Parse(location)
-	if err != nil {
-		return false
-	}
-	return u.Scheme == "https" && strings.EqualFold(u.Hostname(), host)
 }

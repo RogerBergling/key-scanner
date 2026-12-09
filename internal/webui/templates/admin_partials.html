@@ -86,3 +86,22 @@
   <span class="quiet">{{durationMS .DurationMS}}</span>
 </div>
 {{end}}
+
+{{define "certPath"}}
+{{if .}}
+<div class="chain-path" aria-label="Certificate trust path">
+  {{range $i, $c := .}}
+  {{if $i}}<div class="chain-arrow" aria-hidden="true">↓</div>{{end}}
+  <div class="chain-node">
+    <div class="chain-node-head">
+      <span class="chain-role">{{if eq $c.Source "root"}}root CA{{else if eq $c.Source "leaf"}}server certificate{{else if $c.IsCA}}intermediate CA{{else}}certificate{{end}}</span>
+      {{if $c.SelfSigned}}<span class="badge sev-info">self-signed root</span>{{end}}
+    </div>
+    <div class="chain-subject mono break">{{cn $c.Subject}}</div>
+    <div class="fine mono break">{{$c.Subject}}</div>
+  </div>
+  {{end}}
+</div>
+<p class="fine">Trust path: root CA → intermediate CA(s) → server certificate. Root CAs are self-signed by design.</p>
+{{end}}
+{{end}}

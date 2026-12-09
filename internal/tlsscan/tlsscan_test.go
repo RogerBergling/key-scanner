@@ -349,4 +349,14 @@ func TestSelfSignedRootIsNotALeafFinding(t *testing.T) {
 	if hasFinding(certPassFindings(report), "chain.selfsigned") {
 		t.Fatal("a self-signed root CA must not produce the leaf self-signed finding")
 	}
+	path := verifiedTrustPath([]*x509.Certificate{leafCert, caCert})
+	if len(path) != 2 {
+		t.Fatalf("expected a two-cert trust path, got %+v", path)
+	}
+	if !path[0].IsCA || !path[0].SelfSigned {
+		t.Fatalf("trust path must start at the self-signed root CA: %+v", path[0])
+	}
+	if path[len(path)-1].Source != "leaf" {
+		t.Fatalf("trust path must end at the leaf: %+v", path[len(path)-1])
+	}
 }

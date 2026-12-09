@@ -23,6 +23,7 @@ type Result struct {
 	Findings    []model.Finding `json:"findings"`
 	Certificate *CertInfo       `json:"certificate,omitempty"`
 	Chain       []CertInfo      `json:"chain,omitempty"`
+	TrustPath   []CertInfo      `json:"trust_path,omitempty"`
 	Trusted     bool            `json:"trusted"`
 	TrustError  string          `json:"trust_error,omitempty"`
 	VerifiedBy  string          `json:"verified_by,omitempty"`
@@ -212,6 +213,7 @@ type HTTPInfo struct {
 type CertReport struct {
 	Leaf       *CertInfo       `json:"leaf,omitempty"`
 	Chain      []CertInfo      `json:"chain,omitempty"`
+	TrustPath  []CertInfo      `json:"trust_path,omitempty"`
 	Trusted    bool            `json:"trusted"`
 	TrustError string          `json:"trust_error,omitempty"`
 	VerifiedBy string          `json:"verified_by,omitempty"`

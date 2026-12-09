@@ -64,6 +64,15 @@ var Funcs = template.FuncMap{
 		}
 		return t.UTC().Format("01-02 15:04")
 	},
+	"cn": func(dn string) string {
+		for _, part := range strings.Split(dn, ",") {
+			part = strings.TrimSpace(part)
+			if strings.HasPrefix(part, "CN=") {
+				return strings.TrimPrefix(part, "CN=")
+			}
+		}
+		return dn
+	},
 	"humanBytes": humanBytes,
 	"durationMS": func(ms int64) string {
 		if ms < 1000 {

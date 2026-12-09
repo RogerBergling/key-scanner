@@ -29,6 +29,9 @@ visible on the authenticated admin listener, which binds to loopback by default.
 - Validates the leaf and chain against the host trust store, checks hostname
   coverage, expiry, path length, CA flags, key usage, EKU, and signature
   algorithm.
+- Shows the **verified trust path** root CA → intermediate CA(s) → server
+  certificate, separate from any extra cross-signed certificates served by the
+  endpoint. Root CAs are self-signed by design.
 - Flags RSA below 2048 (critical), RSA below 3072 (not future-proof), weak
   ECDSA curves, DSA, SHA-1/MD5, oversized validity, missing SANs, broad
   wildcards, missing SCTs, and broken chains.
@@ -237,6 +240,10 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | Public TLS scan | Public SSH key analysis |
 | --- | --- |
 | ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
+
+| Certificate trust path |
+| --- |
+| ![Trust path](docs/screenshots/public-chain.png) |
 
 | Public deep TLS scan | Admin deep scan |
 | --- | --- |

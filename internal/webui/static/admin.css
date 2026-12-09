@@ -364,3 +364,11 @@ input::placeholder, textarea::placeholder { color: #48615a; }
 .select-col input { accent-color: var(--mint-2); width: 14px; height: 14px; }
 
 .head-actions form.inline { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Certificate trust path */
+.chain-path { display: grid; gap: 0; margin: 12px 0; }
+.chain-node { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: rgba(3,12,9,.28); }
+.chain-node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.chain-role { color: var(--mint); font-family: var(--mono); font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase; }
+.chain-subject { margin-top: 4px; font-size: 12px; font-weight: 560; overflow-wrap: anywhere; }
+.chain-arrow { text-align: center; color: var(--faint); font-size: 14px; line-height: 1.5; }

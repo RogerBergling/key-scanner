@@ -220,8 +220,31 @@ func AnalyzeCertificates(certs []*x509.Certificate, host string) CertReport {
 	}
 
 	report.Findings = append(report.Findings, certPassFindings(report)...)
+	if report.Trusted && len(chains) > 0 {
+		report.TrustPath = verifiedTrustPath(chains[0])
+	}
 	report.Grade, report.Score, report.Summary = Grade(report.Findings, report.Trusted, hostnameOK)
 	return report
+}
+
+// verifiedTrustPath renders Go's verified chain in trust order: root first,
+// leaf last. It intentionally uses only the verified path, not every extra
+// cross-signed certificate that a server may send.
+func verifiedTrustPath(chain []*x509.Certificate) []CertInfo {
+	out := make([]CertInfo, 0, len(chain))
+	for i := len(chain) - 1; i >= 0; i-- {
+		source := "intermediate"
+		switch {
+		case i == 0:
+			source = "leaf"
+		case i == len(chain)-1:
+			source = "root"
+		}
+		info := certInfo(chain[i], len(out), source)
+		info.InVerifiedPath = true
+		out = append(out, *info)
+	}
+	return out
 }
 
 func leafFindings(leaf *x509.Certificate, info *CertInfo, trusted bool) []model.Finding {
