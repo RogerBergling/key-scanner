@@ -74,9 +74,10 @@ safe to expose through a TLS reverse proxy.
   published on host loopback by Compose. It also enforces a socket-peer CIDR
   allowlist. `X-Forwarded-For` is never trusted for this decision.
 - **Authentication.** Password login uses constant-time comparison and a
-  per-socket-peer failure limiter. Optional WebAuthn passkeys are discoverable,
-  RP-bound credentials. Multiple RP domains are supported; a credential enrolled
-  for one RP ID does not authenticate another.
+  per-socket-peer failure limiter, plus a general per-peer request limiter.
+  Optional WebAuthn passkeys are discoverable, RP-bound credentials. Multiple RP
+  domains are supported; a credential enrolled for one RP ID does not
+  authenticate another.
 - **Sessions.** Opaque 256-bit tokens; only SHA-256 hashes are stored. Cookie is
   HttpOnly and SameSite=Lax, Secure when HTTPS is used. Logout deletes the row.
   A new token is issued on login.

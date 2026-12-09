@@ -7,6 +7,7 @@
       <div>
         <h1 class="break">{{.Scan.Target}}</h1>
         {{template "scanMeta" .Scan}}
+        {{if .ClientReported}}<span class="badge sev-medium">client-reported grade — not server-verified</span>{{end}}
       </div>
     </div>
   </div>
@@ -122,7 +123,7 @@
 
     {{with .SSHKey}}
     <section class="card">
-      <div class="card-head"><div><p class="eyebrow">client-side ssh key</p><h2>Public key report</h2></div><span class="quiet">reported by browser</span></div>
+      <div class="card-head"><div><p class="eyebrow">client-side ssh key</p><h2>Public key report</h2></div><span class="badge sev-medium">client-reported</span></div>
       <div class="mini-grid">
         <div class="mini"><span>Type</span><b class="mono">{{.Type}}</b></div>
         <div class="mini"><span>Bits</span><b>{{.Bits}}</b></div>

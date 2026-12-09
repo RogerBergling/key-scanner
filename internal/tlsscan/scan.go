@@ -162,6 +162,8 @@ func handshake(ctx context.Context, guard *netguard.Guard, ip netip.Addr, port i
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	// #nosec G402 -- the chain is verified and graded manually in
+	// AnalyzeCertificates; the handshake must complete to inspect bad chains.
 	cfg := &tls.Config{
 		InsecureSkipVerify: true, // chain is verified and graded manually
 		MinVersion:         version,

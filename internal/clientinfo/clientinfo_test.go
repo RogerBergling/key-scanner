@@ -3,6 +3,7 @@ package clientinfo
 import (
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -65,5 +66,30 @@ func TestBrowserContextLimit(t *testing.T) {
 	big := make([]byte, c.MaxBrowserBytes+1)
 	if got := c.BrowserContext(r, big); got != "{}" {
 		t.Fatal("oversized context accepted")
+	}
+}
+
+func TestCaptureSizeCaps(t *testing.T) {
+	c := New(false, nil, true, true)
+	r := httptest.NewRequest("GET", "http://example.test/", nil)
+	r.RemoteAddr = "203.0.113.5:4444"
+	r.URL.Path = "/" + strings.Repeat("a", 5000)
+	r.URL.RawQuery = strings.Repeat("q", 9000)
+	for i := 0; i < 80; i++ {
+		r.Header.Set("X-Fuzz-"+strconv.Itoa(i), strings.Repeat("v", 4096))
+	}
+	r.Header.Set("Cookie", "ks_login=secret-login; theme=dark")
+	rec := c.NewRequest(r, "page")
+	if len(rec.Path) > 2060 || len(rec.Query) > 4110 {
+		t.Fatalf("path/query not capped: path=%d query=%d", len(rec.Path), len(rec.Query))
+	}
+	if len(rec.HeadersJSON) > 70*1024 {
+		t.Fatalf("headers too large: %d", len(rec.HeadersJSON))
+	}
+	if !strings.Contains(rec.HeadersJSON, "X-Key-Scanner-Truncated") {
+		t.Fatal("expected truncation marker")
+	}
+	if strings.Contains(rec.HeadersJSON, "secret-login") {
+		t.Fatal("login cookie must be redacted")
 	}
 }

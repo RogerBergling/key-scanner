@@ -54,8 +54,8 @@ func (c *Collector) NewRequest(r *http.Request, kind string) *model.Request {
 		Method:         r.Method,
 		Scheme:         c.scheme(r),
 		Host:           c.host(r),
-		Path:           r.URL.Path,
-		Query:          r.URL.RawQuery,
+		Path:           truncate(r.URL.Path, 2048),
+		Query:          truncate(r.URL.RawQuery, 4096),
 		Proto:          r.Proto,
 		UserAgent:      truncate(r.UserAgent(), 1024),
 		Referer:        truncate(r.Referer(), 2048),
@@ -173,13 +173,16 @@ func (c *Collector) headersJSON(r *http.Request, peer netip.Addr) string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	const maxCaptureBytes = 64 * 1024
 	total := 0
+	totalBytes := 0
+	truncated := false
 	for _, name := range names {
-		if total > 100 {
+		if total >= 100 {
+			truncated = true
 			break
 		}
-		values := r.Header.Values(name)
-		for _, v := range values {
+		for _, v := range r.Header.Values(name) {
 			redacted := sensitiveHeader(name)
 			if strings.EqualFold(name, "Cookie") && c.CaptureCookies {
 				redacted = false
@@ -192,16 +195,30 @@ func (c *Collector) headersJSON(r *http.Request, peer netip.Addr) string {
 			if len(value) > 4096 {
 				value = value[:4096] + "…"
 			}
-			entries = append(entries, headerEntry{Name: name, Value: value, Redacted: redacted})
-			total++
-			if total >= 100 {
+			entryBytes := len(name) + len(value) + 64
+			if totalBytes+entryBytes > maxCaptureBytes {
+				truncated = true
 				break
 			}
+			entries = append(entries, headerEntry{Name: name, Value: value, Redacted: redacted})
+			total++
+			totalBytes += entryBytes
 		}
+		if truncated {
+			break
+		}
+	}
+	if truncated {
+		entries = append(entries, headerEntry{Name: "X-Key-Scanner-Truncated", Value: "header capture limit reached"})
 	}
 	b, err := json.Marshal(entries)
 	if err != nil {
 		return "[]"
+	}
+	if len(b) > 96*1024 {
+		// JSON escaping can expand a 64 KiB header budget. Keep a valid,
+		// bounded record rather than letting one request bloat the database.
+		b, _ = json.Marshal([]headerEntry{{Name: "X-Key-Scanner-Truncated", Value: "header capture limit reached"}})
 	}
 	return string(b)
 }
@@ -210,7 +227,8 @@ func redactAdminSessionCookie(cookieHeader string) string {
 	parts := strings.Split(cookieHeader, ";")
 	for i, part := range parts {
 		name, _, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if ok && (strings.EqualFold(name, "ks_admin") || strings.EqualFold(name, "__Host-ks_admin")) {
+		lower := strings.ToLower(name)
+		if ok && (strings.HasPrefix(lower, "ks_") || strings.HasPrefix(lower, "__host-ks_")) {
 			parts[i] = name + "=[redacted-admin-session]"
 		}
 	}

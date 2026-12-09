@@ -107,16 +107,17 @@ func (s *Server) scansPage(w http.ResponseWriter, r *http.Request, sess *store.A
 
 type scanDetailData struct {
 	baseData
-	Scan     model.Scan
-	Findings []model.Finding
-	TLS      *tlsscan.Result
-	Cert     *tlsscan.CertReport
-	SSHHost  *sshscan.HostResult
-	SSHKey   *sshscan.KeyInfo
-	CSR      *certtool.CSRResult
-	Convert  *certtool.ConvertResult
-	RawJSON  string
-	Tags     []string
+	Scan           model.Scan
+	Findings       []model.Finding
+	TLS            *tlsscan.Result
+	Cert           *tlsscan.CertReport
+	SSHHost        *sshscan.HostResult
+	SSHKey         *sshscan.KeyInfo
+	CSR            *certtool.CSRResult
+	Convert        *certtool.ConvertResult
+	RawJSON        string
+	Tags           []string
+	ClientReported bool
 }
 
 func (s *Server) scanDetail(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
@@ -135,6 +136,9 @@ func (s *Server) scanDetail(w http.ResponseWriter, r *http.Request, sess *store.
 		RawJSON:  prettyJSON(scan.ResultJSON),
 	}
 	_ = json.Unmarshal([]byte(scan.FindingsJSON), &data.Findings)
+	if scan.Kind == "ssh-key" && strings.Contains(scan.ResultJSON, `"client_reported":true`) {
+		data.ClientReported = true
+	}
 	switch scan.Kind {
 	case "tls":
 		var res tlsscan.Result

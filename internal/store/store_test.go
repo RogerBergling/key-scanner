@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -179,5 +181,27 @@ func TestRetention(t *testing.T) {
 	}
 	if stats, _ := st.Stats(ctx); stats.TotalReqs != 0 || stats.TotalScans != 0 {
 		t.Fatalf("expected empty stats: %+v", stats)
+	}
+}
+
+func TestPurgeRemovesRecoverableContent(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	marker := "PURGE-MARKER-d9f2c1c4"
+	if err := st.InsertRequest(ctx, &model.Request{ID: "req_purge", Note: marker, ClientIP: "203.0.113.9"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertScan(ctx, &model.Scan{ID: "scan_purge", Kind: "tls", Target: marker, ResultJSON: `{"marker":"` + marker + `"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(marker)) {
+		t.Fatal("purged marker is still recoverable from the database file")
 	}
 }

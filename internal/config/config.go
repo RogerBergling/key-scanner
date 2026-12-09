@@ -35,14 +35,15 @@ type Config struct {
 	TrustProxy        bool
 	TrustedProxyCIDRs []netip.Prefix
 
-	TLSPorts          []int
-	SSHPorts          []int
-	SSHLiveEnabled    bool
-	ScanTimeout       time.Duration
-	ScanRatePerHour   int
-	ScanMaxConcurrent int
-	MaxBodyBytes      int64
-	MaxAdminBody      int64
+	TLSPorts             []int
+	SSHPorts             []int
+	SSHLiveEnabled       bool
+	ScanTimeout          time.Duration
+	ScanRatePerHour      int
+	ScanMaxConcurrent    int
+	RequestRatePerMinute int
+	MaxBodyBytes         int64
+	MaxAdminBody         int64
 
 	CaptureHeaders bool
 	CaptureCookies bool
@@ -81,14 +82,15 @@ func Load() (*Config, error) {
 
 		TrustProxy: boolean("TRUST_PROXY", false),
 
-		TLSPorts:          intCSV(env("TLS_SCAN_PORTS", "443,8443")),
-		SSHPorts:          intCSV(env("SSH_SCAN_PORTS", "22")),
-		SSHLiveEnabled:    boolean("SSH_LIVE_ENABLED", true),
-		ScanTimeout:       duration("SCAN_TIMEOUT", 30*time.Second),
-		ScanRatePerHour:   integer("SCAN_RATE_PER_HOUR", 20),
-		ScanMaxConcurrent: integer("SCAN_MAX_CONCURRENT", 4),
-		MaxBodyBytes:      int64(integer("MAX_BODY_BYTES", 2097152)),
-		MaxAdminBody:      int64(integer("MAX_ADMIN_BODY_BYTES", 1048576)),
+		TLSPorts:             intCSV(env("TLS_SCAN_PORTS", "443,8443")),
+		SSHPorts:             intCSV(env("SSH_SCAN_PORTS", "22")),
+		SSHLiveEnabled:       boolean("SSH_LIVE_ENABLED", true),
+		ScanTimeout:          duration("SCAN_TIMEOUT", 30*time.Second),
+		ScanRatePerHour:      integer("SCAN_RATE_PER_HOUR", 20),
+		ScanMaxConcurrent:    integer("SCAN_MAX_CONCURRENT", 4),
+		RequestRatePerMinute: integer("PUBLIC_RATE_PER_MINUTE", 240),
+		MaxBodyBytes:         int64(integer("MAX_BODY_BYTES", 2097152)),
+		MaxAdminBody:         int64(integer("MAX_ADMIN_BODY_BYTES", 1048576)),
 
 		CaptureHeaders: boolean("CLIENT_CAPTURE_HEADERS", true),
 		CaptureCookies: boolean("CLIENT_CAPTURE_COOKIES", false),
@@ -108,6 +110,7 @@ func Load() (*Config, error) {
 	}
 
 	if file := os.Getenv("ADMIN_PASSWORD_FILE"); file != "" && c.AdminPassword == "" {
+		// #nosec G304 G703 -- operator-controlled secret path, not request input.
 		b, err := os.ReadFile(file)
 		if err != nil {
 			return nil, fmt.Errorf("read ADMIN_PASSWORD_FILE: %w", err)
@@ -142,6 +145,9 @@ func Load() (*Config, error) {
 	}
 	if c.ScanMaxConcurrent < 1 || c.ScanMaxConcurrent > 64 {
 		return nil, fmt.Errorf("SCAN_MAX_CONCURRENT must be between 1 and 64")
+	}
+	if c.RequestRatePerMinute < 1 || c.RequestRatePerMinute > 10000 {
+		return nil, fmt.Errorf("PUBLIC_RATE_PER_MINUTE must be between 1 and 10000")
 	}
 	if c.RetentionDays < 0 || c.MaxDBBytes < 0 {
 		return nil, fmt.Errorf("retention limits must not be negative")

@@ -83,13 +83,17 @@ type fetchResult struct {
 
 func fetch(ctx context.Context, guard *netguard.Guard, scheme, host string, port int, sni string, timeout time.Duration) (*fetchResult, error) {
 	tr := &http.Transport{
-		Proxy:                 nil,
-		DialContext:           guard.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          1,
-		IdleConnTimeout:       5 * time.Second,
-		TLSHandshakeTimeout:   8 * time.Second,
-		ResponseHeaderTimeout: 8 * time.Second,
+		Proxy:                  nil,
+		DialContext:            guard.DialContext,
+		ForceAttemptHTTP2:      true,
+		MaxIdleConns:           1,
+		MaxConnsPerHost:        1,
+		MaxResponseHeaderBytes: 64 << 10,
+		IdleConnTimeout:        5 * time.Second,
+		TLSHandshakeTimeout:    8 * time.Second,
+		ResponseHeaderTimeout:  8 * time.Second,
+		// #nosec G402 -- this request only collects headers; certificates are
+		// graded separately and no credentials or cookies are sent.
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true, // certificates are graded separately
 			ServerName:         sni,

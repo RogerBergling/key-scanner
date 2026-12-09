@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/RogerBergling/key-scanner/internal/config"
 	"github.com/RogerBergling/key-scanner/internal/ratelimit"
@@ -43,6 +44,7 @@ type Server struct {
 	mux       *http.ServeMux
 	login     *ratelimit.Login
 	waLimit   *ratelimit.Limiter
+	rateLimit *ratelimit.Limiter
 	version   string
 	started   time.Time
 }
@@ -66,6 +68,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 		mux:       http.NewServeMux(),
 		login:     ratelimit.NewLogin(cfg.AdminLoginMaxFailed, cfg.AdminLoginWindow),
 		waLimit:   ratelimit.New(60, 5*time.Minute),
+		rateLimit: ratelimit.New(600, time.Minute),
 		version:   version,
 		started:   time.Now(),
 	}
@@ -74,8 +77,8 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 }
 
 func (s *Server) routes() {
-	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ready\n")) })
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ready\n")) })
 
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", webui.StaticHandler()))
 
@@ -115,6 +118,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	if ok, wait := s.rateLimit.Allow(peerIP(r).String()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
+	s.rateLimit.Record(peerIP(r).String())
 	if r.Method == http.MethodPost && s.cfg.MaxAdminBody > 0 {
 		r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxAdminBody)
 	}
@@ -253,7 +262,7 @@ func (s *Server) withSession(fn func(http.ResponseWriter, *http.Request, *store.
 	return func(w http.ResponseWriter, r *http.Request) {
 		sess, err := s.session(r)
 		if err != nil {
-			next := url.QueryEscape(r.URL.RequestURI())
+			next := url.QueryEscape(truncate(r.URL.RequestURI(), 2048))
 			http.Redirect(w, r, "/login?next="+next, http.StatusSeeOther)
 			return
 		}
@@ -414,14 +423,39 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secureRequest(r), SameSite: http.SameSiteLaxMode})
 	s.audit(r, "login", "password login")
+	// #nosec G710 -- safeNext rejects absolute, protocol-relative, backslash,
+	// encoded-slash, control-character, and invalid-UTF-8 targets.
 	http.Redirect(w, r, safeNext(r.FormValue("next")), http.StatusSeeOther)
 }
 
 func safeNext(v string) string {
-	if v == "" || !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.ContainsAny(v, "\r\n") {
+	if v == "" || len(v) > 2048 || !utf8.ValidString(v) {
 		return "/"
 	}
-	return v
+	// A backslash or encoded slash can be normalized into //host by some
+	// browsers, turning a local path into a protocol-relative redirect.
+	lower := strings.ToLower(v)
+	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return "/"
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return "/"
+		}
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	if u.Path == "" || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	for _, r := range u.Path {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return "/"
+		}
+	}
+	return u.RequestURI()
 }
 
 /* ------------------------------------------------------------------ */

@@ -16,6 +16,7 @@
     <option value="page" {{if eq .Kind "page"}}selected{{end}}>Page</option>
     <option value="scan" {{if eq .Kind "scan"}}selected{{end}}>Scan</option>
     <option value="browser-context" {{if eq .Kind "browser-context"}}selected{{end}}>Browser context</option>
+    <option value="rate-limited" {{if eq .Kind "rate-limited"}}selected{{end}}>Rate limited</option>
     <option value="blocked" {{if eq .Kind "blocked"}}selected{{end}}>Blocked</option>
   </select>
   <label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> blocked only</label>

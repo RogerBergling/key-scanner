@@ -265,9 +265,7 @@ func certConvert(certs []*x509.Certificate, res *ConvertResult) (*ConvertResult,
 	}
 	res.PEM = pemOut.String()
 	report := tlsscan.AnalyzeCertificates(certs, "")
-	for _, info := range report.Chain {
-		res.Details = append(res.Details, info)
-	}
+	res.Details = append(res.Details, report.Chain...)
 	res.Text = fmt.Sprintf("Certificates: %d\nGrade: %s (%d/100)\n%s\n", len(certs), report.Grade, report.Score, report.Summary)
 	res.Commands = certCommands()
 	return res, nil
@@ -346,6 +344,9 @@ func parsePKCS7(data []byte) ([]*x509.Certificate, error) {
 		cert, err := x509.ParseCertificate(raw.FullBytes)
 		if err == nil {
 			out = append(out, cert)
+			if len(out) > 32 {
+				return nil, errors.New("too many certificates in PKCS#7 (maximum 32)")
+			}
 		}
 	}
 	if len(out) == 0 {

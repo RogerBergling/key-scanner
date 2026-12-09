@@ -174,3 +174,25 @@ func TestAdminAllowlist(t *testing.T) {
 }
 
 var _ = context.Background
+
+func TestSafeNextRejectsRedirectBypasses(t *testing.T) {
+	cases := map[string]string{
+		"/":                      "/",
+		"/scans?q=x":             "/scans?q=x",
+		"/ok?x=1#frag":           "/ok?x=1",
+		"//evil.example":         "/",
+		"https://evil.example":   "/",
+		"http://evil.example":    "/",
+		"/\\evil.example":        "/",
+		"/%5Cevil.example":       "/",
+		"/%2f%2fevil.example":    "/",
+		"/%2F%2Fevil.example":    "/",
+		"/ok%00":                 "/",
+		"/ok\r\nLocation: https": "/",
+	}
+	for input, want := range cases {
+		if got := safeNext(input); got != want {
+			t.Errorf("safeNext(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

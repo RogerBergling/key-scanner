@@ -395,9 +395,7 @@ func certInfo(c *x509.Certificate, pos int, source string) *CertInfo {
 	for _, ip := range c.IPAddresses {
 		info.IPAddresses = append(info.IPAddresses, ip.String())
 	}
-	for _, e := range c.EmailAddresses {
-		info.EmailAddresses = append(info.EmailAddresses, e)
-	}
+	info.EmailAddresses = append(info.EmailAddresses, c.EmailAddresses...)
 	for _, u := range c.URIs {
 		info.URIs = append(info.URIs, u.String())
 	}

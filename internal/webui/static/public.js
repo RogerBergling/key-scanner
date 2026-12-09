@@ -349,7 +349,7 @@
     if (data.authorized_key) {
       frag.appendChild(section("Normalized public key", pre(data.authorized_key), withCopy(data.authorized_key)));
     }
-    frag.appendChild(h("p", "fine", "Parsed locally in your browser. Only key type, size, comment, grade, and fingerprint were reported to the private admin audit log."));
+    frag.appendChild(h("p", "fine", "Parsed locally in your browser. Only key type, size, comment, grade, findings, and fingerprint were reported to the private admin audit log; the key material itself was not sent."));
     return frag;
   }
 

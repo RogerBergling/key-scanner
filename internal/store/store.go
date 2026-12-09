@@ -27,6 +27,7 @@ type Store struct {
 // Open creates the database directory and file, applies pragmas, and migrates
 // the schema.
 func Open(path string) (*Store, error) {
+	// #nosec G304 -- operator-controlled DB path, not request input.
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve DB_PATH: %w", err)
@@ -47,6 +48,7 @@ func Open(path string) (*Store, error) {
 	u.RawQuery = strings.Join([]string{
 		"_pragma=busy_timeout(5000)",
 		"_pragma=journal_mode(WAL)",
+		"_pragma=secure_delete(1)",
 		"_pragma=synchronous(NORMAL)",
 		"_pragma=foreign_keys(1)",
 		"_pragma=temp_store(MEMORY)",
@@ -66,12 +68,12 @@ func Open(path string) (*Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 	s := &Store{db: db, path: abs}
 	if err := s.migrate(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
@@ -216,6 +218,18 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
+	}
+	return nil
+}
+
+// Vacuum checkpoints the WAL and rebuilds the database so deleted rows do not
+// remain recoverable in free pages after a purge.
+func (s *Store) Vacuum(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return fmt.Errorf("checkpoint WAL: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+		return fmt.Errorf("vacuum database: %w", err)
 	}
 	return nil
 }

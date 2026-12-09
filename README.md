@@ -47,8 +47,10 @@ Paste mode grades a PEM/DER chain without any outbound connection.
 ### SSH (hybrid, private keys never accepted)
 
 - **Public key analysis in the browser.** Paste/upload a `.pub` file; the key
-  is parsed locally. Only type, size, comment, grade, and SHA-256 fingerprint are
-  sent to the private admin audit log.
+  is parsed locally. Only type, size, comment, grade, summary, findings, and
+  SHA-256 fingerprint are sent to the private admin audit log; the key material
+  itself is not. These browser-reported results are marked **client-reported**
+  in the admin and are not a server-side verification.
 - Supports OpenSSH authorized_keys, RFC4716, PKIX PEM, and raw SSH key blobs.
 - Flags DSA, RSA below 2048, RSA below 3072, `ssh-rsa`/SHA-1 guidance, comments
   containing email addresses, and authorized_keys options.
@@ -523,6 +525,7 @@ the annotated set. Important values:
 | `SCAN_TIMEOUT` | `30s` | Overall live scan budget. |
 | `SCAN_RATE_PER_HOUR` | `20` | Per-client-IP live scan limit. |
 | `SCAN_MAX_CONCURRENT` | `4` | Global concurrent live scans. |
+| `PUBLIC_RATE_PER_MINUTE` | `240` | Public page/API requests per client IP per minute. |
 | `MAX_BODY_BYTES` | `2097152` | Public API body limit (2 MiB; certificates are small). |
 | `MAX_ADMIN_BODY_BYTES` | `1048576` | Admin form body limit. |
 | `CLIENT_CAPTURE_HEADERS` | `true` | Store request headers for abuse investigation. |
@@ -568,7 +571,9 @@ fallback. Passkeys require HTTPS (or localhost).
   reachable. Arbitrary port scanning is not possible.
 - **Timeouts and concurrency.** Every outbound connection has a deadline;
   the overall scan is capped by `SCAN_TIMEOUT`; live scans are limited globally
-  and per client IP.
+  and per client IP. All public page/API requests are also limited per client IP
+  (`PUBLIC_RATE_PER_MINUTE`), and rejected requests are sampled at most once per
+  minute to avoid turning a flood into a database flood.
 - **Redirects.** The header probe follows at most three redirects, only to the
   same hostname and only to allowed ports; cross-host redirects are not followed.
 - **No private keys.** Public key parsing happens in the browser; private key
@@ -587,7 +592,8 @@ fallback. Passkeys require HTTPS (or localhost).
 - Socket-peer CIDR allowlist; forwarding headers are never trusted for this
   decision.
 - Loopback bind by default, published only on `127.0.0.1` by Compose.
-- Password login with constant-time comparison and a per-IP failure limiter.
+- Password login with constant-time comparison, a per-IP failure limiter, and a
+  per-peer admin request limiter.
 - Opaque 256-bit session token; only its SHA-256 hash is stored.
 - `HttpOnly`, `SameSite=Lax` session cookie; `Secure` when served over HTTPS.
 - Per-session CSRF token on every mutation.
@@ -680,6 +686,22 @@ The tests cover SSRF policy, ratelimiters, certificate grading, CSR parsing,
 SSH key parsing, SQLite persistence, admin login/CSRF/allowlist, and public API
 behavior. Live scans are deliberately not part of the test suite; test them
 against hosts you control.
+
+## Comparison with SSL Labs and DigiCert
+
+This tool is deliberately focused on certificate/key future-proofing and the
+private client audit trail. It is **not** a full SSL Labs simulation:
+
+- No Heartbleed, ROBOT, CCS-injection, renegotiation, or client-simulation tests.
+- No Certificate Transparency log search (only embedded SCT presence) and no
+  CAA/DNSSEC/SSHFP lookup.
+- No CRL download and no AIA/OCSP responder fetching; stapled OCSP is parsed.
+- No HSTS preload-list lookup; the header is parsed.
+- SSH host-key checks do not compare against a known_hosts trust store.
+
+Use SSL Labs for a final external audit, DigiCert's checker for a quick chain
+lookup, and this service for repeatable key/chain/CSR/SSH policy checks plus the
+private request telemetry that public checkers do not give you.
 
 ## Limitations
 

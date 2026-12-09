@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/RogerBergling/key-scanner/internal/config"
+	"github.com/RogerBergling/key-scanner/internal/ratelimit"
 	"github.com/RogerBergling/key-scanner/internal/store"
 )
 
@@ -183,6 +184,34 @@ func TestPublicRejectsMissingHeadersAndPrivateTargets(t *testing.T) {
 	res, data := postJSON(t, ts, "/api/convert", map[string]string{"input": "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"}, true)
 	if res.StatusCode != http.StatusBadRequest || !strings.Contains(strings.ToLower(string(data)), "private") {
 		t.Fatalf("private key should be rejected, got %d: %s", res.StatusCode, data)
+	}
+}
+
+func TestPublicRequestRateLimit(t *testing.T) {
+	srv, st, ts := publicServer(t)
+	srv.requestLimit = ratelimit.New(2, time.Minute)
+	srv.rateLog = ratelimit.New(1, time.Minute)
+	for i := 0; i < 2; i++ {
+		res, err := http.Get(ts.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("request %d status %d", i, res.StatusCode)
+		}
+	}
+	res, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", res.StatusCode)
+	}
+	reqs, _, _ := st.ListRequests(t.Context(), store.RequestFilter{Kind: "rate-limited"})
+	if len(reqs) != 1 {
+		t.Fatalf("expected one sampled rate-limit record, got %d", len(reqs))
 	}
 }
 

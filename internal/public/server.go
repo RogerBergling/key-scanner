@@ -33,19 +33,22 @@ import (
 
 // Server is the public HTTP application.
 type Server struct {
-	cfg       *config.Config
-	store     *store.Store
-	log       *slog.Logger
-	collector *clientinfo.Collector
-	tlsGuard  *netguard.Guard
-	sshGuard  *netguard.Guard
-	scanLimit *ratelimit.Limiter
-	toolLimit *ratelimit.Limiter
-	ctxLimit  *ratelimit.Limiter
-	scanSem   chan struct{}
-	tmpl      *template.Template
-	mux       *http.ServeMux
-	version   string
+	cfg          *config.Config
+	store        *store.Store
+	log          *slog.Logger
+	collector    *clientinfo.Collector
+	tlsGuard     *netguard.Guard
+	sshGuard     *netguard.Guard
+	scanLimit    *ratelimit.Limiter
+	toolLimit    *ratelimit.Limiter
+	ctxLimit     *ratelimit.Limiter
+	requestLimit *ratelimit.Limiter
+	rateLog      *ratelimit.Limiter
+	blockLog     *ratelimit.Limiter
+	scanSem      chan struct{}
+	tmpl         *template.Template
+	mux          *http.ServeMux
+	version      string
 }
 
 // New constructs the public server.
@@ -54,28 +57,35 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 	if err != nil {
 		return nil, err
 	}
+	requestRate := cfg.RequestRatePerMinute
+	if requestRate < 1 {
+		requestRate = 240
+	}
 	s := &Server{
-		cfg:       cfg,
-		store:     st,
-		log:       log,
-		collector: clientinfo.New(cfg.TrustProxy, cfg.TrustedProxyCIDRs, cfg.CaptureHeaders, cfg.CaptureCookies),
-		tlsGuard:  netguard.New(cfg.TLSPorts, cfg.ScanTimeout),
-		sshGuard:  netguard.New(cfg.SSHPorts, cfg.ScanTimeout),
-		scanLimit: ratelimit.New(cfg.ScanRatePerHour, time.Hour),
-		toolLimit: ratelimit.New(maxInt(cfg.ScanRatePerHour*4, 60), time.Hour),
-		ctxLimit:  ratelimit.New(240, 10*time.Minute),
-		scanSem:   make(chan struct{}, cfg.ScanMaxConcurrent),
-		tmpl:      tmpl,
-		mux:       http.NewServeMux(),
-		version:   version,
+		cfg:          cfg,
+		store:        st,
+		log:          log,
+		collector:    clientinfo.New(cfg.TrustProxy, cfg.TrustedProxyCIDRs, cfg.CaptureHeaders, cfg.CaptureCookies),
+		tlsGuard:     netguard.New(cfg.TLSPorts, cfg.ScanTimeout),
+		sshGuard:     netguard.New(cfg.SSHPorts, cfg.ScanTimeout),
+		scanLimit:    ratelimit.New(cfg.ScanRatePerHour, time.Hour),
+		toolLimit:    ratelimit.New(maxInt(cfg.ScanRatePerHour*4, 60), time.Hour),
+		ctxLimit:     ratelimit.New(240, 10*time.Minute),
+		requestLimit: ratelimit.New(requestRate, time.Minute),
+		rateLog:      ratelimit.New(1, time.Minute),
+		blockLog:     ratelimit.New(1, time.Minute),
+		scanSem:      make(chan struct{}, cfg.ScanMaxConcurrent),
+		tmpl:         tmpl,
+		mux:          http.NewServeMux(),
+		version:      version,
 	}
 	s.routes()
 	return s, nil
 }
 
 func (s *Server) routes() {
-	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ready\n")) })
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ready\n")) })
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", webui.StaticHandler()))
 	s.mux.HandleFunc("GET /{$}", s.index)
 	s.mux.HandleFunc("GET /api/config", s.apiConfig)
@@ -143,12 +153,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	state := &requestState{Rec: s.collector.NewRequest(r, kindForPath(path))}
 	r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, state))
 
+	// Apply the request limiter before touching the blocklist. Otherwise a
+	// blocked client could still force one blocklist query and one request row
+	// per request, turning a block into a database flood.
+	if ok, wait := s.requestLimit.Allow(state.Rec.ClientIP); !ok {
+		// Do not let a request flood turn into a database flood: log at
+		// most one rejected request per client per minute.
+		if logOK, _ := s.rateLog.Allow(state.Rec.ClientIP); logOK {
+			s.rateLog.Record(state.Rec.ClientIP)
+			state.Rec.Kind = "rate-limited"
+			state.Rec.Error = "public request rate limit"
+			s.finishRequest(r, state, http.StatusTooManyRequests, 0)
+		}
+		w.Header().Set("Retry-After", fmt.Sprintf("%.0f", wait.Seconds()+1))
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
+	s.requestLimit.Record(state.Rec.ClientIP)
+
 	clientIP, _ := netip.ParseAddr(state.Rec.ClientIP)
 	if blocked, _, _ := s.store.Blocked(r.Context(), clientIP); blocked {
 		state.Rec.Kind = "blocked"
 		state.Rec.Blocked = true
 		s.writeBlocked(w, r)
-		s.finishRequest(r, state, http.StatusForbidden, 0)
+		// Sample blocked hits to one row per client per minute.
+		if logOK, _ := s.blockLog.Allow(state.Rec.ClientIP); logOK {
+			s.blockLog.Record(state.Rec.ClientIP)
+			s.finishRequest(r, state, http.StatusForbidden, 0)
+		}
 		return
 	}
 
@@ -245,7 +277,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeBlocked(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
-	w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access blocked</title><link rel="stylesheet" href="/static/blocked.css"></head><body><main><h1>Access blocked</h1><p>This client has been blocked from the public scanner after a security review.</p><p>If you believe this is a mistake, contact the operator of this service.</p></main></body></html>`))
+	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access blocked</title><link rel="stylesheet" href="/static/blocked.css"></head><body><main><h1>Access blocked</h1><p>This client has been blocked from the public scanner after a security review.</p><p>If you believe this is a mistake, contact the operator of this service.</p></main></body></html>`))
 }
 
 func kindForPath(path string) string {
@@ -323,8 +355,8 @@ func (s *Server) apiTLS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		start := time.Now()
-		report := tlsscan.AnalyzeCertificates(certs, strings.TrimSpace(input.Host))
-		s.saveScan(r, state, "tls-paste", strings.TrimSpace(input.Host), report.Grade, report.Score, report.Summary, report.Findings, report, time.Since(start), "")
+		report := tlsscan.AnalyzeCertificates(certs, truncate(strings.TrimSpace(input.Host), 255))
+		s.saveScan(r, state, "tls-paste", truncate(strings.TrimSpace(input.Host), 255), report.Grade, report.Score, report.Summary, report.Findings, report, time.Since(start), "")
 		writeJSON(w, http.StatusOK, report)
 		return
 	}
@@ -422,7 +454,7 @@ func (s *Server) apiSSHKeyReport(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "invalid key type")
 		return
 	}
-	if input.Bits < 0 || input.Bits > 16384 || len(input.Comment) > 512 || len(input.FingerprintSHA256) > 128 {
+	if input.Bits < 0 || input.Bits > 16384 || len(input.Comment) > 512 || len(input.FingerprintSHA256) > 128 || len(input.Type) > 64 || len(input.Format) > 64 {
 		jsonError(w, http.StatusBadRequest, "invalid key metadata")
 		return
 	}
@@ -438,7 +470,14 @@ func (s *Server) apiSSHKeyReport(w http.ResponseWriter, r *http.Request) {
 	if len(input.Findings) > 30 {
 		input.Findings = input.Findings[:30]
 	}
+	if len(input.Summary) > 2000 {
+		input.Summary = input.Summary[:2000]
+	}
 	for i := range input.Findings {
+		input.Findings[i].ID = truncate(input.Findings[i].ID, 100)
+		input.Findings[i].Group = truncate(input.Findings[i].Group, 100)
+		input.Findings[i].Severity = truncate(input.Findings[i].Severity, 20)
+		input.Findings[i].Status = truncate(input.Findings[i].Status, 20)
 		input.Findings[i].Detail = truncate(input.Findings[i].Detail, 2000)
 		input.Findings[i].Fix = truncate(input.Findings[i].Fix, 2000)
 		input.Findings[i].Title = truncate(input.Findings[i].Title, 300)
@@ -462,6 +501,9 @@ func (s *Server) apiSSHKeyReport(w http.ResponseWriter, r *http.Request) {
 	summary := input.Summary
 	if summary == "" {
 		summary = "Client-side SSH public key analysis."
+	}
+	if !strings.HasPrefix(summary, "Client-reported: ") {
+		summary = "Client-reported: " + summary
 	}
 	s.saveScan(r, state, "ssh-key", input.FingerprintSHA256, input.Grade, input.Score, summary, input.Findings, result, 0, "")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -488,8 +530,9 @@ func (s *Server) apiCert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	report := tlsscan.AnalyzeCertificates(certs, strings.TrimSpace(input.Host))
-	s.saveScan(r, state, "cert", strings.TrimSpace(input.Host), report.Grade, report.Score, report.Summary, report.Findings, report, time.Since(start), "")
+	host := truncate(strings.TrimSpace(input.Host), 255)
+	report := tlsscan.AnalyzeCertificates(certs, host)
+	s.saveScan(r, state, "cert", host, report.Grade, report.Score, report.Summary, report.Findings, report, time.Since(start), "")
 	writeJSON(w, http.StatusOK, report)
 }
 
@@ -508,7 +551,7 @@ func (s *Server) apiCSR(w http.ResponseWriter, r *http.Request) {
 	if !s.toolAllowed(w, state) {
 		return
 	}
-	result, err := certtool.AnalyzeCSR([]byte(input.CSR), []byte(input.Cert), strings.TrimSpace(input.Host))
+	result, err := certtool.AnalyzeCSR([]byte(input.CSR), []byte(input.Cert), truncate(strings.TrimSpace(input.Host), 255))
 	if err != nil {
 		state.Rec.Error = err.Error()
 		jsonError(w, http.StatusBadRequest, err.Error())

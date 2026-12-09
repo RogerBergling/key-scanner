@@ -165,8 +165,8 @@ func ScanHost(ctx context.Context, guard *netguard.Guard, raw string, timeout ti
 		}
 		return result.Keys[i].FingerprintSHA256 < result.Keys[j].FingerprintSHA256
 	})
-	result.Banner = banner
-	result.Software = softwareFromBanner(banner)
+	result.Banner = truncateText(banner, 512)
+	result.Software = truncateText(softwareFromBanner(banner), 256)
 	if kex != nil {
 		result.Kex = *kex
 	}
@@ -359,9 +359,30 @@ func parseKexInit(payload []byte) *KexInfo {
 		strings.Join(lists[3], ","), strings.Join(lists[5], ","),
 		strings.Join(lists[7], ","),
 	}, ";"))
+	info.KexAlgorithms = capList(info.KexAlgorithms, 64)
+	info.HostKeyAlgs = capList(info.HostKeyAlgs, 64)
+	info.EncryptionC2S = capList(info.EncryptionC2S, 64)
+	info.EncryptionS2C = capList(info.EncryptionS2C, 64)
+	info.MACC2S = capList(info.MACC2S, 64)
+	info.MACS2C = capList(info.MACS2C, 64)
+	info.CompressionC2S = capList(info.CompressionC2S, 16)
+	info.CompressionS2C = capList(info.CompressionS2C, 16)
 	return info
 }
 
+func capList(in []string, max int) []string {
+	if len(in) > max {
+		in = in[:max]
+	}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		out = append(out, truncateText(v, 128))
+	}
+	return out
+}
+
+// md5Hex computes the documented HASSH fingerprint, not an authentication tag.
+// #nosec G401 -- HASSH is a public asset fingerprint and does not provide security.
 func md5Hex(s string) string {
 	sum := md5.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])

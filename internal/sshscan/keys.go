@@ -85,18 +85,21 @@ func ParsePublicKey(input string) (ssh.PublicKey, string, []string, string, erro
 
 // AnalyzeKey grades one public key.
 func AnalyzeKey(key ssh.PublicKey, comment string, options []string, format string) KeyInfo {
+	comment = truncateText(comment, 512)
+	options = sanitizeOptions(options)
 	info := KeyInfo{
 		Type:              key.Type(),
 		FingerprintSHA256: ssh.FingerprintSHA256(key),
 		FingerprintMD5:    ssh.FingerprintLegacyMD5(key),
 		Comment:           comment,
-		Options:           append([]string(nil), options...),
+		Options:           options,
 		Format:            format,
 		AuthorizedKey:     strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))),
 	}
 	if comment != "" {
 		info.AuthorizedKey += " " + comment
 	}
+	info.AuthorizedKey = truncateText(info.AuthorizedKey, 8192)
 	info.Bits = keyBits(key)
 
 	switch {
@@ -224,6 +227,24 @@ func parseRFC4716(input string) (ssh.PublicKey, string, error) {
 	}
 	key, err := ssh.ParsePublicKey(blob)
 	return key, comment, err
+}
+
+func truncateText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+func sanitizeOptions(in []string) []string {
+	if len(in) > 20 {
+		in = in[:20]
+	}
+	out := make([]string, 0, len(in))
+	for _, option := range in {
+		out = append(out, truncateText(option, 256))
+	}
+	return out
 }
 
 func looksPrivate(s string) bool {
