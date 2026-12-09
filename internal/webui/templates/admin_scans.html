@@ -1,0 +1,68 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">history</p>
+    <h1>Scans</h1>
+    <p class="sub">Every live and offline scan, with the grade, client identity, timing, and the private notes you add for investigations.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/traffic">Traffic</a><a class="btn" href="/clients">Clients</a></div>
+</div>
+
+<form class="filter-bar card" method="get" action="/scans">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Search target, IP, UA, note, tags…">
+  <select name="kind">
+    <option value="">All kinds</option>
+    <option value="tls" {{if eq .Kind "tls"}}selected{{end}}>TLS live</option>
+    <option value="tls-paste" {{if eq .Kind "tls-paste"}}selected{{end}}>TLS pasted</option>
+    <option value="ssh-host" {{if eq .Kind "ssh-host"}}selected{{end}}>SSH host</option>
+    <option value="ssh-key" {{if eq .Kind "ssh-key"}}selected{{end}}>SSH key</option>
+    <option value="cert" {{if eq .Kind "cert"}}selected{{end}}>Certificate</option>
+    <option value="csr" {{if eq .Kind "csr"}}selected{{end}}>CSR</option>
+    <option value="convert" {{if eq .Kind "convert"}}selected{{end}}>Convert</option>
+  </select>
+  <select name="grade">
+    <option value="">All grades</option>
+    {{range grades}}<option value="{{.}}" {{if eq $.Grade .}}selected{{end}}>{{.}}</option>{{end}}
+  </select>
+  <select name="sort">
+    <option value="">Newest</option>
+    <option value="oldest" {{if eq .Sort "oldest"}}selected{{end}}>Oldest</option>
+    <option value="grade" {{if eq .Sort "grade"}}selected{{end}}>Grade</option>
+    <option value="target" {{if eq .Sort "target"}}selected{{end}}>Target</option>
+  </select>
+  <button class="btn primary" type="submit">Filter</button>
+  <a class="quiet" href="/scans">reset</a>
+  <span class="filter-count">{{.Total}} results</span>
+</form>
+
+<section class="card">
+  {{if .Scans}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Grade</th><th>Kind</th><th>Target</th><th>Client</th><th>When</th><th>Duration</th><th>Summary</th><th></th></tr></thead>
+      <tbody>
+        {{range .Scans}}
+        <tr class="{{if .Starred}}starred{{end}}">
+          <td>{{template "gradeBadge" (or .Grade "—")}}</td>
+          <td><span class="pill">{{kindLabel .Kind}}</span></td>
+          <td><a class="mono break" href="/scans/{{.ID}}">{{.Target}}</a>{{if .Starred}} <span class="star">★</span>{{end}}</td>
+          <td class="mono">{{.ClientIP}}</td>
+          <td class="quiet">{{fmtTime .CreatedAt}}</td>
+          <td class="quiet">{{durationMS .DurationMS}}</td>
+          <td class="trunc">{{short .Summary 100}}</td>
+          <td><a class="btn small" href="/scans/{{.ID}}">Open</a></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    <span class="quiet">page {{.Page}} / {{.Pages}}</span>
+    <div>
+      {{if gt .Page 1}}<a class="btn small" href="{{.PrevURL}}">← newer</a>{{end}}
+      {{if lt .Page .Pages}}<a class="btn small" href="{{.NextURL}}">older →</a>{{end}}
+    </div>
+  </div>
+  {{else}}<p class="empty">No scans match those filters.</p>{{end}}
+</section>
+{{end}}

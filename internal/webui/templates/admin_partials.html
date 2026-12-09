@@ -1,0 +1,81 @@
+{{define "gradeBadge"}}<span class="grade-badge {{gradeClass .}}">{{.}}</span>{{end}}
+
+{{define "findings"}}
+{{if .}}
+<div class="finding-list">
+  {{range .}}
+  <details class="finding-item" {{if eq .Status "fail"}}open{{else if eq .Status "warn"}}open{{end}}>
+    <summary>
+      <span class="status-dot {{if eq .Status "pass"}}pass{{else if eq .Status "warn"}}warn{{else if eq .Status "fail"}}fail{{end}}"></span>
+      <span class="finding-title">{{.Title}}</span>
+      {{if eq .Status "pass"}}<span class="badge sev-pass">pass</span>{{else}}<span class="badge {{severityClass .Severity}}">{{.Severity}}</span>{{end}}
+    </summary>
+    <div class="finding-body">
+      {{if .Detail}}<p>{{.Detail}}</p>{{end}}
+      {{if .Fix}}<p class="fix">{{.Fix}}</p>{{end}}
+      <p class="fine mono">{{.ID}}</p>
+    </div>
+  </details>
+  {{end}}
+</div>
+{{else}}<p class="empty">No findings.</p>{{end}}
+{{end}}
+
+{{define "certChain"}}
+{{if .}}
+<div class="cert-stack">
+  {{range .}}
+  <div class="cert-card">
+    <div class="cert-head">
+      <span class="cert-subject mono">{{.Subject}}</span>
+      {{if .Source}}<span class="badge {{if eq .Source "leaf"}}sev-pass{{else}}sev-info{{end}}">{{.Source}}</span>{{end}}
+      {{if .IsCA}}<span class="badge sev-low">CA</span>{{end}}
+      {{if .SelfSigned}}<span class="badge sev-critical">self-signed</span>{{end}}
+    </div>
+    <dl class="kv">
+      <dt>Issuer</dt><dd>{{.Issuer}}</dd>
+      <dt>Valid</dt><dd>{{fmtTime .NotBefore}} → {{fmtTime .NotAfter}}</dd>
+      <dt>Days left</dt><dd>{{.DaysRemaining}} ({{.ValidityDays}} day lifetime)</dd>
+      <dt>Signature</dt><dd>{{.SignatureAlg}}</dd>
+      <dt>Public key</dt><dd>{{.PublicKeyAlg}} {{.KeyBits}} bit</dd>
+      {{if .DNSNames}}<dt>SAN</dt><dd>{{range $i, $n := .DNSNames}}{{if $i}}, {{end}}{{$n}}{{end}}{{range .IPAddresses}} {{.}}{{end}}</dd>{{end}}
+      <dt>SHA-256</dt><dd class="mono">{{.SHA256}}</dd>
+      <dt>OCSP</dt><dd>{{if .OCSPServers}}{{range $i, $s := .OCSPServers}}{{if $i}}, {{end}}{{$s}}{{end}}{{else}}—{{end}}</dd>
+      <dt>CT / staple</dt><dd>{{if .EmbeddedSCTs}}SCTs embedded{{else}}no SCTs{{end}}{{if .MustStaple}} · must-staple{{end}}</dd>
+    </dl>
+  </div>
+  {{end}}
+</div>
+{{else}}<p class="empty">No certificates.</p>{{end}}
+{{end}}
+
+{{define "sshHostKeys"}}
+{{if .}}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Type</th><th>Bits</th><th>Offered as</th><th>SHA-256</th><th>MD5</th></tr></thead>
+    <tbody>
+      {{range .}}
+      <tr>
+        <td class="mono">{{.Type}}</td>
+        <td>{{.Bits}}</td>
+        <td class="mono">{{range $i, $a := .Algorithms}}{{if $i}}<br>{{end}}{{$a}}{{end}}</td>
+        <td class="mono break">{{.FingerprintSHA256}}</td>
+        <td class="mono break">{{.FingerprintMD5}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}<p class="empty">No host keys.</p>{{end}}
+{{end}}
+
+{{define "scanMeta"}}
+<div class="meta-row">
+  <span class="pill">{{kindLabel .Kind}}</span>
+  {{if .Grade}}<span class="pill grade-pill {{gradeClass .Grade}}">{{.Grade}} · {{.Score}}</span>{{end}}
+  <span class="quiet">client {{.ClientIP}}</span>
+  <span class="quiet">{{fmtTime .CreatedAt}}</span>
+  <span class="quiet">{{durationMS .DurationMS}}</span>
+</div>
+{{end}}

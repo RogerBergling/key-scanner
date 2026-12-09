@@ -1,0 +1,579 @@
+package admin
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/RogerBergling/key-scanner/internal/certtool"
+	"github.com/RogerBergling/key-scanner/internal/id"
+	"github.com/RogerBergling/key-scanner/internal/model"
+	"github.com/RogerBergling/key-scanner/internal/netguard"
+	"github.com/RogerBergling/key-scanner/internal/sshscan"
+	"github.com/RogerBergling/key-scanner/internal/store"
+	"github.com/RogerBergling/key-scanner/internal/tlsscan"
+)
+
+/* ------------------------------------------------------------------ */
+/* Dashboard                                                          */
+/* ------------------------------------------------------------------ */
+
+type dashboardData struct {
+	baseData
+	Stats     model.Stats
+	MaxHourly int64
+}
+
+func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	stats, err := s.store.Stats(r.Context())
+	if err != nil {
+		http.Error(w, "dashboard unavailable", http.StatusInternalServerError)
+		return
+	}
+	max := int64(1)
+	for _, c := range stats.Hourly {
+		if c.Count > max {
+			max = c.Count
+		}
+	}
+	s.render(w, "dashboard", dashboardData{
+		baseData:  s.base(r, sess, "dashboard", "Dashboard"),
+		Stats:     stats,
+		MaxHourly: max,
+	})
+}
+
+/* ------------------------------------------------------------------ */
+/* Scans                                                              */
+/* ------------------------------------------------------------------ */
+
+type scansData struct {
+	baseData
+	Scans   []model.Scan
+	Total   int
+	Page    int
+	Pages   int
+	PrevURL string
+	NextURL string
+	Query   string
+	Kind    string
+	Grade   string
+	Sort    string
+}
+
+func (s *Server) scansPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	q := r.URL.Query()
+	page := atoiDefault(q.Get("page"), 1)
+	if page < 1 {
+		page = 1
+	}
+	f := store.ScanFilter{
+		Kind:   q.Get("kind"),
+		Grade:  q.Get("grade"),
+		Query:  q.Get("q"),
+		Sort:   q.Get("sort"),
+		Limit:  40,
+		Offset: (page - 1) * 40,
+	}
+	scans, total, err := s.store.ListScans(r.Context(), f)
+	if err != nil {
+		http.Error(w, "scan list unavailable", http.StatusInternalServerError)
+		return
+	}
+	pages := (total + 39) / 40
+	if pages < 1 {
+		pages = 1
+	}
+	s.render(w, "scans", scansData{
+		baseData: s.base(r, sess, "scans", "Scans"),
+		Scans:    scans,
+		Total:    total,
+		Page:     page,
+		Pages:    pages,
+		PrevURL:  pageURL(r, page-1),
+		NextURL:  pageURL(r, page+1),
+		Query:    f.Query,
+		Kind:     f.Kind,
+		Grade:    f.Grade,
+		Sort:     f.Sort,
+	})
+}
+
+type scanDetailData struct {
+	baseData
+	Scan     model.Scan
+	Findings []model.Finding
+	TLS      *tlsscan.Result
+	Cert     *tlsscan.CertReport
+	SSHHost  *sshscan.HostResult
+	SSHKey   *sshscan.KeyInfo
+	CSR      *certtool.CSRResult
+	Convert  *certtool.ConvertResult
+	RawJSON  string
+	Tags     []string
+}
+
+func (s *Server) scanDetail(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	scan, err := s.store.GetScan(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if store.IsNotFound(err) {
+			http.Redirect(w, r, "/scans?err=notfound", http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "scan unavailable", http.StatusInternalServerError)
+		return
+	}
+	data := scanDetailData{
+		baseData: s.base(r, sess, "scans", "Scan · "+scan.Target),
+		Scan:     *scan,
+		RawJSON:  prettyJSON(scan.ResultJSON),
+	}
+	_ = json.Unmarshal([]byte(scan.FindingsJSON), &data.Findings)
+	switch scan.Kind {
+	case "tls":
+		var res tlsscan.Result
+		if json.Unmarshal([]byte(scan.ResultJSON), &res) == nil {
+			data.TLS = &res
+		}
+	case "tls-paste", "cert":
+		var rep tlsscan.CertReport
+		if json.Unmarshal([]byte(scan.ResultJSON), &rep) == nil {
+			data.Cert = &rep
+		}
+	case "ssh-host":
+		var res sshscan.HostResult
+		if json.Unmarshal([]byte(scan.ResultJSON), &res) == nil {
+			data.SSHHost = &res
+		}
+	case "ssh-key":
+		var key sshscan.KeyInfo
+		if json.Unmarshal([]byte(scan.ResultJSON), &key) == nil {
+			data.SSHKey = &key
+		}
+	case "csr":
+		var csr certtool.CSRResult
+		if json.Unmarshal([]byte(scan.ResultJSON), &csr) == nil {
+			data.CSR = &csr
+		}
+	case "convert":
+		var cv certtool.ConvertResult
+		if json.Unmarshal([]byte(scan.ResultJSON), &cv) == nil {
+			data.Convert = &cv
+		}
+	}
+	if scan.Tags != "" {
+		for _, t := range strings.Split(scan.Tags, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				data.Tags = append(data.Tags, t)
+			}
+		}
+	}
+	s.render(w, "scan_detail", data)
+}
+
+func (s *Server) scanMeta(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("id")
+	starred := r.FormValue("starred") == "on" || r.FormValue("starred") == "1"
+	note := truncate(strings.TrimSpace(r.FormValue("note")), 4000)
+	tags := truncate(strings.TrimSpace(r.FormValue("tags")), 300)
+	if err := s.store.UpdateScanMeta(r.Context(), id, starred, note, tags); err != nil {
+		http.Redirect(w, r, "/scans/"+url.PathEscape(id)+"?err=notfound", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "scan_meta", "updated "+id)
+	http.Redirect(w, r, "/scans/"+url.PathEscape(id)+"?msg=saved", http.StatusSeeOther)
+}
+
+func (s *Server) scanDelete(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteScan(r.Context(), id); err != nil {
+		http.Redirect(w, r, "/scans?err=notfound", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "scan_delete", "deleted "+id)
+	http.Redirect(w, r, "/scans?msg=deleted", http.StatusSeeOther)
+}
+
+/* ------------------------------------------------------------------ */
+/* Traffic                                                            */
+/* ------------------------------------------------------------------ */
+
+type trafficData struct {
+	baseData
+	Requests []model.Request
+	Total    int
+	Page     int
+	Pages    int
+	PrevURL  string
+	NextURL  string
+	Query    string
+	Kind     string
+	ClientIP string
+	Blocked  bool
+}
+
+func (s *Server) trafficPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	q := r.URL.Query()
+	page := atoiDefault(q.Get("page"), 1)
+	if page < 1 {
+		page = 1
+	}
+	f := store.RequestFilter{
+		Kind:     q.Get("kind"),
+		Query:    q.Get("q"),
+		ClientIP: q.Get("ip"),
+		Blocked:  q.Get("blocked") == "1",
+		Limit:    50,
+		Offset:   (page - 1) * 50,
+	}
+	reqs, total, err := s.store.ListRequests(r.Context(), f)
+	if err != nil {
+		http.Error(w, "traffic unavailable", http.StatusInternalServerError)
+		return
+	}
+	pages := (total + 49) / 50
+	if pages < 1 {
+		pages = 1
+	}
+	s.render(w, "traffic", trafficData{
+		baseData: s.base(r, sess, "traffic", "Traffic"),
+		Requests: reqs,
+		Total:    total,
+		Page:     page,
+		Pages:    pages,
+		PrevURL:  pageURL(r, page-1),
+		NextURL:  pageURL(r, page+1),
+		Query:    f.Query,
+		Kind:     f.Kind,
+		ClientIP: f.ClientIP,
+		Blocked:  f.Blocked,
+	})
+}
+
+type headerRow struct {
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Redacted bool   `json:"redacted"`
+}
+
+type trafficDetailData struct {
+	baseData
+	Request        model.Request
+	Headers        []headerRow
+	Browser        string
+	TLS            string
+	Scan           *model.Scan
+	AlreadyBlocked bool
+}
+
+func (s *Server) trafficDetail(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	req, err := s.store.GetRequest(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if store.IsNotFound(err) {
+			http.Redirect(w, r, "/traffic?err=notfound", http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "request unavailable", http.StatusInternalServerError)
+		return
+	}
+	data := trafficDetailData{
+		baseData: s.base(r, sess, "traffic", "Traffic · "+req.Path),
+		Request:  *req,
+		Browser:  prettyJSON(req.BrowserJSON),
+		TLS:      prettyJSON(req.TLSJSON),
+	}
+	_ = json.Unmarshal([]byte(req.HeadersJSON), &data.Headers)
+	if req.ScanID != "" {
+		if sc, err := s.store.GetScan(r.Context(), req.ScanID); err == nil {
+			data.Scan = sc
+		}
+	}
+	if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
+		blocked, _, _ := s.store.Blocked(r.Context(), ip)
+		data.AlreadyBlocked = blocked
+	}
+	s.render(w, "traffic_detail", data)
+}
+
+func (s *Server) trafficDelete(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteRequest(r.Context(), id); err != nil {
+		http.Redirect(w, r, "/traffic?err=notfound", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "traffic_delete", "deleted "+id)
+	http.Redirect(w, r, "/traffic?msg=deleted", http.StatusSeeOther)
+}
+
+func (s *Server) trafficBlock(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	req, err := s.store.GetRequest(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Redirect(w, r, "/traffic?err=notfound", http.StatusSeeOther)
+		return
+	}
+	ip, err := netip.ParseAddr(req.ClientIP)
+	if err != nil {
+		http.Redirect(w, r, "/traffic/"+url.PathEscape(req.ID)+"?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	if err := s.store.AddBlock(r.Context(), newBlockID(), ip.String(), "Blocked from request "+req.ID); err != nil {
+		http.Redirect(w, r, "/traffic/"+url.PathEscape(req.ID)+"?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "block_add", "blocked "+ip.String()+" from "+req.ID)
+	http.Redirect(w, r, "/blocklist?msg=blocked", http.StatusSeeOther)
+}
+
+/* ------------------------------------------------------------------ */
+/* Clients and blocklist                                              */
+/* ------------------------------------------------------------------ */
+
+type clientsData struct {
+	baseData
+	Clients []store.ClientProfile
+	Query   string
+}
+
+func (s *Server) clientsPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	clients, err := s.store.ListClients(r.Context(), q, 150)
+	if err != nil {
+		http.Error(w, "clients unavailable", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "clients", clientsData{
+		baseData: s.base(r, sess, "clients", "Clients"),
+		Clients:  clients,
+		Query:    q,
+	})
+}
+
+type blocklistData struct {
+	baseData
+	Blocks []model.Block
+}
+
+func (s *Server) blocklistPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	blocks, err := s.store.ListBlocks(r.Context())
+	if err != nil {
+		http.Error(w, "blocklist unavailable", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "blocklist", blocklistData{
+		baseData: s.base(r, sess, "blocklist", "Blocklist"),
+		Blocks:   blocks,
+	})
+}
+
+func (s *Server) blocklistAdd(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	prefixes, err := netguard.ParseCIDRList(r.FormValue("cidr"))
+	if err != nil || len(prefixes) != 1 {
+		http.Redirect(w, r, "/blocklist?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	note := truncate(strings.TrimSpace(r.FormValue("note")), 500)
+	if note == "" {
+		note = "manual block"
+	}
+	if err := s.store.AddBlock(r.Context(), newBlockID(), prefixes[0].String(), note); err != nil {
+		http.Redirect(w, r, "/blocklist?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "block_add", "blocked "+prefixes[0].String()+": "+note)
+	http.Redirect(w, r, "/blocklist?msg=blocked", http.StatusSeeOther)
+}
+
+func (s *Server) blocklistDelete(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteBlock(r.Context(), id); err != nil {
+		http.Redirect(w, r, "/blocklist?err=notfound", http.StatusSeeOther)
+		return
+	}
+	s.audit(r, "block_delete", "removed "+id)
+	http.Redirect(w, r, "/blocklist?msg=unblocked", http.StatusSeeOther)
+}
+
+/* ------------------------------------------------------------------ */
+/* Security, audit, purge, metrics                                    */
+/* ------------------------------------------------------------------ */
+
+type securityData struct {
+	baseData
+	Passkeys      []model.Passkey
+	RPIDs         []string
+	Origins       []string
+	SessionStart  time.Time
+	SessionExpiry time.Time
+	SessionIP     string
+	SessionUA     string
+	Secure        bool
+}
+
+func (s *Server) securityPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	passkeys, err := s.store.ListPasskeys(r.Context())
+	if err != nil {
+		http.Error(w, "passkeys unavailable", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "security", securityData{
+		baseData:      s.base(r, sess, "security", "Security"),
+		Passkeys:      passkeys,
+		RPIDs:         s.cfg.WebAuthnRPIDs,
+		Origins:       s.cfg.WebAuthnOrigins,
+		SessionStart:  sess.CreatedAt,
+		SessionExpiry: sess.ExpiresAt,
+		SessionIP:     sess.ClientIP,
+		SessionUA:     sess.UserAgent,
+		Secure:        s.secureRequest(r) || isLocalHost(r.Host),
+	})
+}
+
+type auditData struct {
+	baseData
+	Audit []model.Audit
+}
+
+func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	entries, err := s.store.ListAudit(r.Context(), 300)
+	if err != nil {
+		http.Error(w, "audit unavailable", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, "audit", auditData{
+		baseData: s.base(r, sess, "audit", "Audit log"),
+		Audit:    entries,
+	})
+}
+
+type purgeData struct {
+	baseData
+	Storage int64
+}
+
+func (s *Server) purgePage(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	s.render(w, "purge", purgeData{
+		baseData: s.base(r, sess, "purge", "Purge"),
+		Storage:  s.store.DBBytes(r.Context()),
+	})
+}
+
+func (s *Server) purgeSubmit(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	switch r.FormValue("mode") {
+	case "all":
+		if r.FormValue("confirm") != "PURGE" {
+			http.Redirect(w, r, "/purge?err=invalid-input", http.StatusSeeOther)
+			return
+		}
+		if err := s.store.DeleteAll(r.Context()); err != nil {
+			http.Error(w, "purge failed", http.StatusInternalServerError)
+			return
+		}
+		s.audit(r, "purge_all", "deleted all scans and traffic")
+	case "older":
+		days := atoiDefault(r.FormValue("days"), 30)
+		if days < 1 || days > 3650 {
+			http.Redirect(w, r, "/purge?err=invalid-input", http.StatusSeeOther)
+			return
+		}
+		cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+		n1, err1 := s.store.DeleteRequestsBefore(r.Context(), cutoff)
+		n2, err2 := s.store.DeleteScansBefore(r.Context(), cutoff)
+		if err1 != nil || err2 != nil {
+			http.Error(w, "purge failed", http.StatusInternalServerError)
+			return
+		}
+		s.audit(r, "purge_older", fmt.Sprintf("older than %d days: %d requests, %d scans", days, n1, n2))
+	case "size":
+		targetMB := atoiDefault(r.FormValue("target_mb"), 512)
+		if targetMB < 16 || targetMB > 102400 {
+			http.Redirect(w, r, "/purge?err=invalid-input", http.StatusSeeOther)
+			return
+		}
+		n, err := s.store.PurgeOldest(r.Context(), int64(targetMB)*1024*1024)
+		if err != nil {
+			http.Error(w, "purge failed", http.StatusInternalServerError)
+			return
+		}
+		s.audit(r, "purge_size", fmt.Sprintf("target %d MiB, removed %d rows", targetMB, n))
+	default:
+		http.Redirect(w, r, "/purge?err=invalid-input", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/purge?msg=purged", http.StatusSeeOther)
+}
+
+func (s *Server) metrics(w http.ResponseWriter, r *http.Request, sess *store.AdminSession) {
+	st, err := s.store.Stats(r.Context())
+	if err != nil {
+		http.Error(w, "metrics unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# HELP key_scanner_scans_total Stored scans by kind.\n")
+	fmt.Fprintf(w, "# TYPE key_scanner_scans_total gauge\n")
+	fmt.Fprintf(w, "key_scanner_scans_total{kind=\"tls\"} %d\n", st.TLS24h)
+	fmt.Fprintf(w, "key_scanner_scans_total{kind=\"ssh\"} %d\n", st.SSH24h)
+	fmt.Fprintf(w, "key_scanner_scans_total{kind=\"cert\"} %d\n", st.Cert24h)
+	fmt.Fprintf(w, "key_scanner_scans_total{kind=\"all\"} %d\n", st.TotalScans)
+	fmt.Fprintf(w, "# TYPE key_scanner_requests_total gauge\n")
+	fmt.Fprintf(w, "key_scanner_requests_total{window=\"24h\"} %d\n", st.Requests24h)
+	fmt.Fprintf(w, "key_scanner_requests_total{window=\"all\"} %d\n", st.TotalReqs)
+	fmt.Fprintf(w, "key_scanner_blocked_requests_24h %d\n", st.Blocked24h)
+	fmt.Fprintf(w, "key_scanner_db_bytes %d\n", st.Storage)
+	fmt.Fprintf(w, "key_scanner_passkeys %d\n", st.Passkeys)
+	fmt.Fprintf(w, "key_scanner_uptime_seconds %.0f\n", time.Since(s.started).Seconds())
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                            */
+/* ------------------------------------------------------------------ */
+
+func pageURL(r *http.Request, page int) string {
+	q := r.URL.Query()
+	if page < 1 {
+		page = 1
+	}
+	q.Set("page", strconv.Itoa(page))
+	return r.URL.Path + "?" + q.Encode()
+}
+
+func atoiDefault(v string, def int) int {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func prettyJSON(s string) string {
+	if strings.TrimSpace(s) == "" || s == "{}" {
+		return "{}"
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, []byte(s), "", "  "); err != nil {
+		return s
+	}
+	return out.String()
+}
+
+func newBlockID() string {
+	return id.New("blk_")
+}

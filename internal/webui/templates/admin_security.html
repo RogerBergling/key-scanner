@@ -1,0 +1,96 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">authentication</p>
+    <h1>Security</h1>
+    <p class="sub">Password session, passkey enrollment, and the RP domains this admin accepts. Passkeys are scoped to each hostname; enroll one per domain you actually use.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/audit">Audit log</a></div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">current session</p><h2>Password login</h2></div><span class="badge sev-pass">active</span></div>
+    <dl class="kv wide">
+      <dt>User</dt><dd>{{.User}}</dd>
+      <dt>Started</dt><dd>{{fmtTime .SessionStart}}</dd>
+      <dt>Expires</dt><dd>{{fmtTime .SessionExpiry}}</dd>
+      <dt>Socket peer</dt><dd class="mono">{{.SessionIP}}</dd>
+      <dt>User agent</dt><dd class="break">{{.SessionUA}}</dd>
+      <dt>Secure cookie</dt><dd>{{yesno .Secure}}</dd>
+    </dl>
+    <p class="fine">The session cookie is HttpOnly and SameSite=Lax. The database stores only its SHA-256 hash. Passwords come from <code>ADMIN_PASSWORD</code> and are never stored.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">passkeys</p><h2>Add a passkey</h2></div><span class="quiet">{{len .Passkeys}} registered</span></div>
+    {{if .RPIDs}}
+      <p class="sub">Current RP ID: <code>{{.CurrentRPID}}</code>{{if not .SecureContext}} · <span class="warn">WebAuthn needs HTTPS or localhost</span>{{end}}</p>
+      <form class="stack" id="passkey-form">
+        <label for="passkey-name">Passkey name</label>
+        <input id="passkey-name" type="text" placeholder="MacBook Touch ID, YubiKey…" maxlength="80" autocomplete="off">
+        <button class="btn primary" type="button" id="passkey-add" {{if not .SecureContext}}disabled{{end}}>Create passkey</button>
+        <p class="fine">Your authenticator will ask for biometrics, a PIN, or a security key. The private key never leaves the device.</p>
+        <div id="passkey-message" class="flash hidden"></div>
+      </form>
+    {{else}}
+      <p class="empty">Passkeys are disabled. Set <code>WEBAUTHN_RPIDS</code> and <code>WEBAUTHN_ORIGINS</code> in <code>.env</code>, restart, and open the admin through that HTTPS hostname.</p>
+    {{end}}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><div><p class="eyebrow">credentials</p><h2>Registered passkeys</h2></div></div>
+  {{if .Passkeys}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Name</th><th>RP domain</th><th>Credential</th><th>Sign count</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+        {{range .Passkeys}}
+        <tr>
+          <td>{{.Name}}</td>
+          <td class="mono">{{.RPID}}</td>
+          <td class="mono break">{{short .CredentialID 34}}</td>
+          <td>{{.SignCount}}</td>
+          <td class="quiet">{{fmtTimeShort .CreatedAt}}</td>
+          <td class="quiet">{{if .LastUsedAt}}{{fmtTimeShort .LastUsedAt}}{{else}}never{{end}}</td>
+          <td>
+            <form method="post" action="/passkey/{{.ID}}/delete" data-confirm="Remove this passkey?">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <button class="btn small danger" type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<p class="empty">No passkeys yet. Password login remains available.</p>{{end}}
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">configuration</p><h2>Passkey domains</h2></div></div>
+    {{if .RPIDs}}
+    <h3 class="subhead">RP IDs</h3>
+    <ul class="plain-list">{{range .RPIDs}}<li class="mono">{{.}}</li>{{end}}</ul>
+    <h3 class="subhead">Allowed origins</h3>
+    <ul class="plain-list">{{range .Origins}}<li class="mono break">{{.}}</li>{{end}}</ul>
+    <p class="fine">One passkey is bound to one RP ID (hostname). To use several admin hostnames, register a passkey through each origin. The private key stays on the authenticator.</p>
+    {{else}}<p class="empty">No WebAuthn domains configured.</p>{{end}}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">login policy</p><h2>Hardening in effect</h2></div></div>
+    <ul class="check-list">
+      <li><span>Network</span> socket-peer CIDR allowlist, loopback bind by default</li>
+      <li><span>Password</span> constant-time compare, per-IP failure limiter</li>
+      <li><span>Session</span> opaque random token, hash at rest, expiry, logout</li>
+      <li><span>CSRF</span> per-session token on every mutation</li>
+      <li><span>Headers</span> strict CSP, no-store, frame denial, no referrer</li>
+      <li><span>Passkeys</span> discoverable credentials, RP-bound, multi-domain</li>
+    </ul>
+    <p class="fine">Passkeys do not replace the password fallback. Keep the password strong and unique; rotate it if the admin host is ever exposed.</p>
+  </section>
+</div>
+{{end}}

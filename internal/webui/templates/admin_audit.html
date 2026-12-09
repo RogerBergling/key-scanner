@@ -1,0 +1,31 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">accountability</p>
+    <h1>Audit log</h1>
+    <p class="sub">Admin mutations and authentication events. IP addresses are the socket peer of the admin listener, not a forwarded value.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/security">Security</a></div>
+</div>
+
+<section class="card">
+  {{if .Audit}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Details</th><th>Socket peer</th></tr></thead>
+      <tbody>
+        {{range .Audit}}
+        <tr>
+          <td class="quiet">{{fmtTime .At}}</td>
+          <td class="mono">{{.Actor}}</td>
+          <td><span class="pill">{{.Action}}</span></td>
+          <td class="break">{{.Details}}</td>
+          <td class="mono">{{if .ClientIP}}{{.ClientIP}}{{else}}—{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<p class="empty">No audit entries yet.</p>{{end}}
+</section>
+{{end}}

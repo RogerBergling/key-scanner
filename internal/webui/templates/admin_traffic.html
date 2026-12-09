@@ -1,0 +1,57 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">request log</p>
+    <h1>Traffic</h1>
+    <p class="sub">Every public page load and API request with the client metadata visible to this server. Cookies and authorization headers are redacted by default.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/clients">Clients</a><a class="btn" href="/scans">Scans</a></div>
+</div>
+
+<form class="filter-bar card" method="get" action="/traffic">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Path, query, IP, UA, referer…">
+  <input type="text" name="ip" value="{{.ClientIP}}" placeholder="client IP">
+  <select name="kind">
+    <option value="">All kinds</option>
+    <option value="page" {{if eq .Kind "page"}}selected{{end}}>Page</option>
+    <option value="scan" {{if eq .Kind "scan"}}selected{{end}}>Scan</option>
+    <option value="browser-context" {{if eq .Kind "browser-context"}}selected{{end}}>Browser context</option>
+    <option value="blocked" {{if eq .Kind "blocked"}}selected{{end}}>Blocked</option>
+  </select>
+  <label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> blocked only</label>
+  <button class="btn primary" type="submit">Filter</button>
+  <a class="quiet" href="/traffic">reset</a>
+  <span class="filter-count">{{.Total}} results</span>
+</form>
+
+<section class="card">
+  {{if .Requests}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>When</th><th>Kind</th><th>Client</th><th>Request</th><th>Status</th><th>Time</th><th>User agent</th><th></th></tr></thead>
+      <tbody>
+        {{range .Requests}}
+        <tr class="{{if .Blocked}}blocked-row{{end}}">
+          <td class="quiet">{{fmtTime .CreatedAt}}</td>
+          <td><span class="pill">{{.Kind}}</span></td>
+          <td class="mono"><a href="/traffic?ip={{urlquery .ClientIP}}">{{.ClientIP}}</a></td>
+          <td class="mono break">{{.Method}} {{.Path}}{{if .Query}}?{{.Query}}{{end}}</td>
+          <td>{{.Status}}{{if .Blocked}} <span class="badge sev-critical">blocked</span>{{end}}</td>
+          <td class="quiet">{{durationMS .DurationMS}}</td>
+          <td class="trunc mono">{{short .UserAgent 90}}</td>
+          <td><a class="btn small" href="/traffic/{{.ID}}">Open</a></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    <span class="quiet">page {{.Page}} / {{.Pages}}</span>
+    <div>
+      {{if gt .Page 1}}<a class="btn small" href="{{.PrevURL}}">← newer</a>{{end}}
+      {{if lt .Page .Pages}}<a class="btn small" href="{{.NextURL}}">older →</a>{{end}}
+    </div>
+  </div>
+  {{else}}<p class="empty">No traffic matches those filters.</p>{{end}}
+</section>
+{{end}}

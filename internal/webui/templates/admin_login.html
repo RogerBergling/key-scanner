@@ -1,0 +1,61 @@
+{{define "login"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · key-scanner admin</title>
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script src="/static/passkeys.js" defer></script>
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <section class="login-hero">
+      <a class="brand" href="/login">
+        <span class="brand-mark" aria-hidden="true">k</span>
+        <span class="brand-text">key-scanner<small>private admin</small></span>
+      </a>
+      <p class="eyebrow">internal administration</p>
+      <h1>All the signals,<br>none of the audience.</h1>
+      <p class="sub">Scan history, client metadata, blocklists, and passkey management. This listener is separate from the public scanner and should stay on a private network.</p>
+      <div class="login-points">
+        <span><b>01</b> password + optional passkeys</span>
+        <span><b>02</b> socket-peer CIDR allowlist</span>
+        <span><b>03</b> CSRF + strict headers</span>
+      </div>
+      <p class="login-version">v{{.Version}} · {{.CurrentRPID}}</p>
+    </section>
+
+    <section class="login-card card">
+      <p class="eyebrow">sign in</p>
+      <h2>Welcome back.</h2>
+      <p class="sub">Use the admin password. Passkeys can be added after signing in.</p>
+      {{if .Error}}<div class="flash err-flash">{{.Error}}</div>{{end}}
+      <form method="post" action="/login" class="stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="next" value="{{.Next}}">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="btn primary wide" type="submit">Sign in with password</button>
+      </form>
+
+      {{if .PasskeyEnabled}}
+      <div class="or"><span>or</span></div>
+      <button class="btn wide" type="button" id="passkey-login">Sign in with a passkey</button>
+      <p class="fine">Passkey for <code>{{.CurrentRPID}}</code>. It must be enrolled from this same origin.</p>
+      <div id="passkey-message" class="flash hidden"></div>
+      {{else}}
+      <div class="or"><span>passkeys</span></div>
+      <p class="fine">No passkey is registered for this origin yet. Sign in with the password, then open <strong>Security</strong> to add one.</p>
+      {{end}}
+
+      {{if not .SecureContext}}<p class="notice">WebAuthn requires HTTPS or localhost. Use the configured HTTPS admin hostname, not a raw IP.</p>{{end}}
+      <p class="fine login-fine">Session cookie: HttpOnly, SameSite=Lax, Secure when served over TLS. Failed attempts are rate-limited per socket peer.</p>
+    </section>
+  </main>
+</body>
+</html>{{end}}

@@ -1,0 +1,133 @@
+package tlsscan
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/RogerBergling/key-scanner/internal/model"
+)
+
+func makeCert(t *testing.T, key any, isCA bool, notBefore, notAfter time.Time, dns ...string) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: "test.example"},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		DNSNames:              dns,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  isCA,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, publicKey(key), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+func publicKey(key any) any {
+	switch k := key.(type) {
+	case *ecdsa.PrivateKey:
+		return &k.PublicKey
+	case *rsa.PrivateKey:
+		return &k.PublicKey
+	default:
+		return key
+	}
+}
+
+func TestAnalyzeSelfSigned(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := makeCert(t, key, false, time.Now().Add(-time.Hour), time.Now().Add(90*24*time.Hour), "test.example")
+	report := AnalyzeCertificates([]*x509.Certificate{cert}, "test.example")
+	if report.Trusted {
+		t.Fatal("self-signed certificate must not be publicly trusted")
+	}
+	if report.Grade != "F" {
+		t.Fatalf("expected grade F, got %s", report.Grade)
+	}
+	if report.Leaf == nil || !report.Leaf.SelfSigned {
+		t.Fatalf("expected self-signed leaf, got %+v", report.Leaf)
+	}
+	if !hasFinding(report.Findings, "chain.trusted") {
+		t.Fatal("expected chain.trusted finding")
+	}
+	if !hasFinding(report.Findings, "chain.selfsigned") {
+		t.Fatal("expected chain.selfsigned finding")
+	}
+}
+
+func TestExpiredAndHostnameMismatch(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cert := makeCert(t, key, false, time.Now().Add(-48*time.Hour), time.Now().Add(-24*time.Hour), "other.example")
+	report := AnalyzeCertificates([]*x509.Certificate{cert}, "test.example")
+	if !hasFinding(report.Findings, "cert.expired") {
+		t.Fatal("expected cert.expired")
+	}
+	if !hasFinding(report.Findings, "cert.hostname") {
+		t.Fatal("expected cert.hostname mismatch")
+	}
+}
+
+func TestWeakRSAAndLongValidity(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := makeCert(t, key, false, time.Now().Add(-time.Hour), time.Now().Add(365*24*time.Hour), "test.example")
+	report := AnalyzeCertificates([]*x509.Certificate{cert}, "")
+	if !hasFinding(report.Findings, "cert.key.weak") {
+		t.Fatal("expected weak RSA finding")
+	}
+	if !hasFinding(report.Findings, "cert.validity") {
+		t.Fatal("expected validity warning")
+	}
+}
+
+func TestParsePEMRejectsPrivateKeys(t *testing.T) {
+	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("not-real")})
+	_, err := ParsePEMCertificates(privatePEM)
+	if err == nil || !strings.Contains(err.Error(), "private keys") {
+		t.Fatalf("expected private key rejection, got %v", err)
+	}
+}
+
+func TestGradeCaps(t *testing.T) {
+	findings := []model.Finding{{
+		ID: "chain.trusted", Severity: "critical", Status: "fail", Title: "untrusted",
+	}}
+	grade, score, _ := Grade(findings, false, true)
+	if grade != "F" || score > 45 {
+		t.Fatalf("expected F with capped score, got %s %d", grade, score)
+	}
+	if _, _, summary := Grade(findings, true, true); summary == "" {
+		t.Fatal("expected summary")
+	}
+}
+
+func hasFinding(findings []model.Finding, id string) bool {
+	for _, f := range findings {
+		if f.ID == id {
+			return true
+		}
+	}
+	return false
+}

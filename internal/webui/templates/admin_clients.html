@@ -1,0 +1,49 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">aggregated</p>
+    <h1>Clients</h1>
+    <p class="sub">One row per client IP, with request/scan counts and the latest browser identity. Useful for spotting a scanner being abused or a single client generating noise.</p>
+  </div>
+  <div class="head-actions"><a class="btn" href="/traffic">Traffic</a><a class="btn" href="/blocklist">Blocklist</a></div>
+</div>
+
+<form class="filter-bar card" method="get" action="/clients">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Search client IP…">
+  <button class="btn primary" type="submit">Search</button>
+  <a class="quiet" href="/clients">reset</a>
+  <span class="filter-count">{{len .Clients}} shown</span>
+</form>
+
+<section class="card">
+  {{if .Clients}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Client IP</th><th>Requests</th><th>Scans</th><th>Blocked</th><th>First seen</th><th>Last seen</th><th>Latest user agent</th><th></th></tr></thead>
+      <tbody>
+        {{range .Clients}}
+        <tr>
+          <td class="mono"><a href="/traffic?ip={{urlquery .ClientIP}}">{{.ClientIP}}</a></td>
+          <td>{{.Requests}}</td>
+          <td>{{.Scans}}</td>
+          <td>{{if .Blocked}}<span class="badge sev-critical">{{.Blocked}}</span>{{else}}0{{end}}</td>
+          <td class="quiet">{{fmtTimeShort .FirstSeen}}</td>
+          <td class="quiet">{{fmtTimeShort .LastSeen}}</td>
+          <td class="trunc mono">{{short .UserAgent 100}}</td>
+          <td class="actions-cell">
+            <a class="btn small" href="/traffic?ip={{urlquery .ClientIP}}">Traffic</a>
+            <form method="post" action="/blocklist" data-confirm="Block {{.ClientIP}} from the public scanner?">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="cidr" value="{{.ClientIP}}">
+              <input type="hidden" name="note" value="Blocked from clients list">
+              <button class="btn small danger" type="submit">Block</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<p class="empty">No clients recorded yet.</p>{{end}}
+</section>
+{{end}}

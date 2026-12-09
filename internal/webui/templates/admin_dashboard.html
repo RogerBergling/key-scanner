@@ -1,0 +1,77 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">private operations</p>
+    <h1>Everything the public<br>scanner saw.</h1>
+    <p class="sub">Live TLS and SSH probes, pasted certificates, converter use, and client telemetry. This listener is separate from the public scanner and is never linked from the public page.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn" href="/scans">All scans</a>
+    <a class="btn" href="/traffic">Traffic</a>
+  </div>
+</div>
+
+<div class="stat-grid dashboard-stats">
+  <div class="card stat"><span class="stat-label">TLS scans · 24h</span><strong>{{.Stats.TLS24h}}</strong><span class="quiet">{{.Stats.TotalScans}} stored total</span></div>
+  <div class="card stat"><span class="stat-label">SSH scans · 24h</span><strong>{{.Stats.SSH24h}}</strong><span class="quiet">host + public key</span></div>
+  <div class="card stat"><span class="stat-label">Cert tools · 24h</span><strong>{{.Stats.Cert24h}}</strong><span class="quiet">CSR / chain / convert</span></div>
+  <div class="card stat"><span class="stat-label">Requests · 24h</span><strong>{{.Stats.Requests24h}}</strong><span class="quiet">{{.Stats.Blocked24h}} blocked</span></div>
+  <div class="card stat"><span class="stat-label">Storage</span><strong>{{humanBytes .Stats.Storage}}</strong><span class="quiet">SQLite</span></div>
+  <div class="card stat"><span class="stat-label">Passkeys</span><strong>{{.Stats.Passkeys}}</strong><span class="quiet">multi-domain</span></div>
+</div>
+
+<div class="dash-grid">
+  <section class="card chart-card">
+    <div class="card-head"><div><p class="eyebrow">last 24 hours</p><h2>Traffic rhythm</h2></div><span class="quiet">{{.Stats.Requests24h}} requests</span></div>
+    <div class="chart">
+      {{range .Stats.Hourly}}
+      <div class="bar-col" title="{{.Label}} · {{.Count}}">
+        <progress max="{{$.MaxHourly}}" value="{{.Count}}"></progress>
+        <span>{{.Label}}</span>
+      </div>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">targets</p><h2>Most scanned</h2></div></div>
+    {{if .Stats.TopTargets}}
+    <div class="rank-list">
+      {{range .Stats.TopTargets}}<div class="rank"><span class="mono trunc">{{.Label}}</span><b>{{.Count}}</b></div>{{end}}
+    </div>
+    {{else}}<p class="empty">No scans yet.</p>{{end}}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div><p class="eyebrow">clients</p><h2>Most active</h2></div></div>
+    {{if .Stats.TopClients}}
+    <div class="rank-list">
+      {{range .Stats.TopClients}}<div class="rank"><a class="mono" href="/traffic?ip={{urlquery .Label}}">{{.Label}}</a><b>{{.Count}}</b></div>{{end}}
+    </div>
+    {{else}}<p class="empty">No traffic yet.</p>{{end}}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><div><p class="eyebrow">activity</p><h2>Recent scans</h2></div><a class="btn small" href="/scans">Open all</a></div>
+  {{if .Stats.RecentScans}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Grade</th><th>Kind</th><th>Target</th><th>Client</th><th>When</th><th>Summary</th></tr></thead>
+      <tbody>
+        {{range .Stats.RecentScans}}
+        <tr>
+          <td>{{template "gradeBadge" (or .Grade "—")}}</td>
+          <td><span class="pill">{{kindLabel .Kind}}</span></td>
+          <td><a class="mono" href="/scans/{{.ID}}">{{.Target}}</a>{{if .Starred}} <span class="star">★</span>{{end}}</td>
+          <td class="mono">{{.ClientIP}}</td>
+          <td class="quiet">{{fmtTimeShort .CreatedAt}}</td>
+          <td class="trunc">{{short .Summary 110}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}<p class="empty">No scans have been recorded yet.</p>{{end}}
+</section>
+{{end}}

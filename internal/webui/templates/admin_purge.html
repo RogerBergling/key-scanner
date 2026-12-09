@@ -1,0 +1,41 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">retention</p>
+    <h1>Purge</h1>
+    <p class="sub">Delete scan results and client traffic without touching passkeys or the blocklist. The automatic janitor also enforces <code>RETENTION_DAYS</code> and <code>MAX_DB_MB</code>.</p>
+  </div>
+  <div class="head-actions"><span class="pill">{{humanBytes .Storage}} live</span></div>
+</div>
+
+<div class="grid-2">
+  <form class="card form-card" method="post" action="/purge">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p class="card-title">Delete data older than</p>
+    <label for="days">Days</label>
+    <input id="days" name="days" type="number" min="1" max="3650" value="30">
+    <input type="hidden" name="mode" value="older">
+    <div class="form-actions"><button class="btn" type="submit" data-confirm="Delete all scans and traffic older than this many days?">Purge old data</button></div>
+  </form>
+
+  <form class="card form-card" method="post" action="/purge">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p class="card-title">Trim to storage target</p>
+    <label for="target_mb">Target size (MiB)</label>
+    <input id="target_mb" name="target_mb" type="number" min="16" max="102400" value="512">
+    <input type="hidden" name="mode" value="size">
+    <div class="form-actions"><button class="btn" type="submit" data-confirm="Delete the oldest rows until the database is under the target size?">Trim database</button></div>
+  </form>
+</div>
+
+<form class="card danger-card" method="post" action="/purge">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="mode" value="all">
+  <p class="eyebrow">destructive</p>
+  <h2>Delete all scans and traffic</h2>
+  <p class="sub">Passkeys and blocklist entries are preserved. Type <code>PURGE</code> to confirm. This cannot be undone.</p>
+  <label for="confirm">Confirmation</label>
+  <input id="confirm" name="confirm" type="text" placeholder="PURGE" autocomplete="off" required>
+  <div class="form-actions"><button class="btn danger" type="submit" data-confirm="Permanently delete all scans and traffic?">Delete everything</button></div>
+</form>
+{{end}}

@@ -1,13 +1,706 @@
 # key-scanner
 
-Check your ssh keys and ssl cert if they are future proof
+**Check whether your TLS certificate and SSH keys are actually future-proof — then learn how to fix them.**
 
-## Getting started
+`key-scanner` is a self-hosted public scanner with a separate, private admin app.
+It performs SSL Labs-style live TLS inspection, grades certificate chains and
+CSRs offline, checks SSH host keys and public keys, and documents the OpenSSL
+and OpenSSH commands needed to create and convert safe material.
 
-Describe how to install, configure, and run this project here.
+The public page returns results to the visitor's browser. The collected request
+metadata and stored scans are **never exposed on a public URL**; they are only
+visible on the authenticated admin listener, which binds to loopback by default.
 
-## Repository notes
+[![ci](https://github.com/RogerBergling/key-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/RogerBergling/key-scanner/actions/workflows/ci.yml)
+[![container](https://github.com/RogerBergling/key-scanner/actions/workflows/container.yml/badge.svg)](https://github.com/RogerBergling/key-scanner/actions/workflows/container.yml)
 
-- The default branch is `main`.
-- Local secrets belong in `.env`; only `.env.example` should be committed.
-- Run `git-create` in this directory to verify the repository before pushing.
+![Public key-scanner page](docs/screenshots/public-home.png)
+
+## What it does
+
+### Website TLS (live or pasted)
+
+- Resolves every address first, refuses private/loopback/link-local/CGNAT and
+  documentation ranges, then dials the exact vetted IP with a strict port
+  allowlist. This is an intentional SSRF boundary.
+- Tests TLS 1.0, 1.1, 1.2, and 1.3; enumerates the accepted TLS 1.2 cipher
+  suites; identifies forward secrecy and AEAD support.
+- Validates the leaf and chain against the host trust store, checks hostname
+  coverage, expiry, path length, CA flags, key usage, EKU, and signature
+  algorithm.
+- Flags RSA below 2048 (critical), RSA below 3072 (not future-proof), weak
+  ECDSA curves, DSA, SHA-1/MD5, oversized validity, missing SANs, broad
+  wildcards, missing SCTs, and broken chains.
+- Understands the current CA/Browser Forum lifetime schedule: **200 days** from
+  15 March 2026, **100 days** from 15 March 2027, and **47 days** from 15 March
+  2029. 90 days or less is treated as best practice.
+- Parses stapled OCSP, must-staple, and embedded Certificate Transparency SCTs.
+- Probes HTTP→HTTPS redirect, HSTS, CSP, frame protection, nosniff, referrer
+  policy, permissions policy, server banners, and cookie flags (names and flags
+  only; values are not stored).
+- Grades A+ through F with hard caps for untrusted/expired chains, weak keys,
+  deprecated TLS versions, and weak ciphers. This is a diagnostic grade, not an
+  SSL Labs certification.
+
+Paste mode grades a PEM/DER chain without any outbound connection.
+
+### SSH (hybrid, private keys never accepted)
+
+- **Public key analysis in the browser.** Paste/upload a `.pub` file; the key
+  is parsed locally. Only type, size, comment, grade, and SHA-256 fingerprint are
+  sent to the private admin audit log.
+- Supports OpenSSH authorized_keys, RFC4716, PKIX PEM, and raw SSH key blobs.
+- Flags DSA, RSA below 2048, RSA below 3072, `ssh-rsa`/SHA-1 guidance, comments
+  containing email addresses, and authorized_keys options.
+- **Live host-key check.** The server performs SSH key exchange only — no
+  authentication, commands, or file transfer. It collects offered host keys,
+  fingerprints, the SSH banner, KEX/cipher/MAC lists, and HASSH-style
+  fingerprints. Private/loopback targets and non-allowed ports are refused.
+
+### Certificate tools
+
+- **CSR test online:** verify the signature, inspect subject/SAN/key/signature
+  algorithm, check that an issued certificate matches the CSR, and check the
+  certificate hostname.
+- **Certificate/chain analysis:** paste a chain and grade it offline.
+- **Format converter:** PEM, DER, PKCS#7/.p7b, PKIX public keys, OpenSSH public
+  keys, and CSRs. **Private keys and PKCS#12/.pfx are deliberately rejected**;
+  the page gives local OpenSSL commands instead. An online converter that asks
+  for a private key can steal it.
+
+### Private admin
+
+- Dashboard with scan/request counts, 24-hour activity, top targets/clients,
+  storage, and passkey count.
+- Scan history with filters, full structured result, certificate chain,
+  protocol/cipher tables, findings, notes, tags, stars, delete, and JSON export.
+- Traffic log with client IP, remote address, headers (sensitive values
+  redacted), user agent, referer, language, forwarded chain, TLS/proxy metadata,
+  browser fingerprint report, scan link, and one-click block.
+- Clients aggregation by IP, blocklist, audit log, retention/purge controls,
+  Prometheus metrics.
+- Password login plus optional WebAuthn passkeys. **Multiple RP domains are
+  supported**: each hostname can have its own RP ID and origins, and passkeys
+  are scoped to the RP ID where they were enrolled.
+
+## Screenshots
+
+| Public TLS scan | Public SSH key analysis |
+| --- | --- |
+| ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
+
+| Private dashboard | Scan detail |
+| --- | --- |
+| ![Admin dashboard](docs/screenshots/admin-dashboard.png) | ![Scan detail](docs/screenshots/admin-scan-detail.png) |
+
+| Login | Security and passkeys |
+| --- | --- |
+| ![Admin login](docs/screenshots/admin-login.png) | ![Admin security](docs/screenshots/admin-security.png) |
+
+### Client telemetry (admin only)
+
+![Admin traffic detail](docs/screenshots/admin-traffic-detail.png)
+
+### Built-in field guide
+
+![Public guides](docs/screenshots/public-guides.png)
+
+Screenshots use a local demo instance, a self-signed test certificate, a
+disposable SSH public key, and Chromium's virtual authenticator. No private keys
+are used.
+
+## Quick start
+
+Requirements: Docker with Compose, or Go 1.27.4+ for local development.
+
+```bash
+git clone git@github.com:RogerBergling/key-scanner.git
+cd key-scanner
+
+cp .env.example .env
+openssl rand -base64 32
+# Put the value in ADMIN_PASSWORD in .env
+
+docker compose up -d --build
+```
+
+By default:
+
+- public scanner: `http://<server>:8080`
+- admin: `http://127.0.0.1:9090` on the host (loopback only)
+- data: Docker volume `key-scanner_key-scanner-data`
+
+The admin listener is intentionally not linked from the public page. Reach it
+through an SSH tunnel or VPN:
+
+```bash
+ssh -L 9090:127.0.0.1:9090 user@your-server
+# then open http://127.0.0.1:9090
+```
+
+If the GHCR image is already published:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+The first build can take a minute; the image is a static Go binary on Alpine.
+
+### Public URL and TLS termination
+
+Terminate TLS at HAProxy, Caddy, nginx, or Traefik and forward to the public
+listener. Set `TRUST_PROXY=true` only when the proxy is the immediate peer, and
+list its addresses in `TRUSTED_PROXY_CIDRS`. The public app then honors
+`X-Forwarded-For` and `X-Forwarded-Proto` for display and HSTS.
+
+Example nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    client_max_body_size 1m;
+}
+```
+
+If you want client TLS fingerprints (JA3/JA4) in the admin, configure your proxy
+to send `X-TLS-JA3`, `X-TLS-JA4`, `X-TLS-Version`, and `X-TLS-Cipher` to the
+public listener. They are recorded only from trusted proxies.
+
+## Using the scanner
+
+### TLS live scan
+
+Enter `example.com`, `https://example.com`, or `example.com:8443`. Ports are
+restricted by `TLS_SCAN_PORTS` (default `443,8443`). The live scan makes several
+outbound connections: one per protocol version, one per TLS 1.2 cipher probe,
+and one HTTPS header request. No page content is stored.
+
+Only scan systems you own or have written permission to test.
+
+### TLS paste mode
+
+Paste the leaf and any intermediates (and optionally the root) as PEM. The
+analysis is offline and reports public trust separately from internal chain
+consistency. A private CA chain is still graded F for public use, which is
+correct: public clients do not trust it unless you installed the root.
+
+### SSH public key
+
+Paste an authorized_keys line or upload a `.pub` file. Parsing happens in the
+browser. If the text looks like a private key, the page rejects it before any
+network request. The live host check is an SSH keyscan with a strict public-IP
+and port policy; it does not authenticate.
+
+### CSR test
+
+Paste the CSR and, optionally, the issued certificate and hostname. The tool
+verifies the CSR signature and whether the certificate public key matches. It
+does not and cannot prove that a CA will issue the certificate.
+
+### Converter
+
+Accepts public certificates/chains, CSRs, PKCS#7, PKIX PEM, and OpenSSH public
+keys. It returns normalized PEM, DER base64, parsed details, SSH authorized_keys
+lines, and local OpenSSL commands. It refuses private keys and PKCS#12.
+
+## Future-proof TLS: the rules
+
+### 1. Use a modern key
+
+| Key | Verdict |
+| --- | --- |
+| Ed25519 | Excellent; compact and modern. |
+| ECDSA P-256 | Excellent default when compatibility matters. |
+| ECDSA P-384/P-521 | Strong; larger than needed for most sites. |
+| RSA 3072/4096 | Good long-term baseline; larger and slower. |
+| RSA 2048 | Still accepted, but not the long-term baseline. |
+| RSA < 2048 / DSA | Do not use. |
+
+### 2. Use SHA-256 or stronger
+
+SHA-1 and MD5 certificate signatures are broken and rejected by browsers. Use
+SHA-256, SHA-384, Ed25519, or RSA-PSS.
+
+### 3. Keep lifetimes short
+
+The CA/Browser Forum public TLS maximum is:
+
+- **200 days** from 15 March 2026
+- **100 days** from 15 March 2027
+- **47 days** from 15 March 2029
+
+Use 90 days or less and automate renewal with ACME/Certbot, Caddy, Traefik, or
+cert-manager. A certificate that has to be renewed by hand is an outage waiting
+to happen.
+
+### 4. Serve the complete chain
+
+The server must send the leaf and every required intermediate. Desktops often
+cache intermediates and hide the problem; Android and CLI clients do not. Verify:
+
+```bash
+openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem
+```
+
+Or use the **TLS → Paste PEM** or **CSR & certs** tab.
+
+### 5. Prefer TLS 1.3, require TLS 1.2, remove 1.0/1.1
+
+TLS 1.0 and 1.1 are deprecated by RFC 8996. Disable them unless a documented,
+isolated client requires them. Prefer AEAD suites (AES-GCM, ChaCha20-Poly1305)
+with forward secrecy (ECDHE/DHE). Avoid RSA key exchange, CBC-only suites, RC4,
+3DES, and NULL/EXPORT ciphers.
+
+### 6. Staple OCSP and monitor it
+
+OCSP stapling improves privacy and latency. Check it after every renewal. Use
+must-staple only when stapling is reliable; a must-staple certificate with a
+broken staple is an outage.
+
+### 7. Add transport and browser policy
+
+- Redirect HTTP to HTTPS with 301/308.
+- `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`
+  once every subdomain is HTTPS-ready.
+- CSP, `X-Content-Type-Options: nosniff`, frame protection, referrer policy, and
+  a restrictive permissions policy.
+- `Secure; HttpOnly; SameSite=Lax/Strict` on cookies.
+
+## Create a safe certificate and CSR
+
+### ECDSA P-256 (recommended default)
+
+```bash
+cat > csr.cnf <<'EOF'
+[req]
+prompt = no
+distinguished_name = dn
+req_extensions = ext
+[dn]
+CN = www.example.com
+O = Example AB
+C = SE
+[ext]
+subjectAltName = @alt
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+[alt]
+DNS.1 = www.example.com
+DNS.2 = example.com
+EOF
+
+openssl ecparam -name prime256v1 -genkey -noout -out example.key
+chmod 600 example.key
+openssl req -new -key example.key -out example.csr -config csr.cnf
+
+# Verify locally before sending anything to the CA
+openssl req -in example.csr -noout -verify
+openssl req -in example.csr -noout -text
+```
+
+Send only `example.csr` to the CA. Never send `example.key`.
+
+### Ed25519
+
+```bash
+openssl genpkey -algorithm ED25519 -out example.key
+chmod 600 example.key
+openssl req -new -key example.key -out example.csr -config csr.cnf
+openssl req -in example.csr -noout -verify
+```
+
+Ed25519 support varies by CA and load balancer. If yours does not support it,
+ECDSA P-256 is the next best choice.
+
+### RSA (legacy compatibility only)
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out example.key
+chmod 600 example.key
+openssl req -new -key example.key -out example.csr -config csr.cnf
+```
+
+RSA 3072 is the minimum long-term baseline; 2048 is still accepted but no
+longer future-proof.
+
+### Self-signed certificate for a lab
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -keyout lab.key -out lab.crt -days 90 -nodes \
+  -subj "/CN=lab.internal" \
+  -addext "subjectAltName=DNS:lab.internal,IP:127.0.0.1" \
+  -addext "keyUsage=critical,digitalSignature" \
+  -addext "extendedKeyUsage=serverAuth"
+
+# Trust it only on the machine that needs it.
+# Debian/Ubuntu: copy lab.crt to /usr/local/share/ca-certificates/ then
+#                run update-ca-certificates
+# macOS:         security add-trusted-cert -d -r trustRoot \
+#                -k ~/Library/Keychains/login.keychain lab.crt
+```
+
+A self-signed certificate is correctly graded F for public use. Do not ask
+visitors to click through warnings for a production service.
+
+### CSR test online
+
+Use the **CSR & certs** tab. It verifies the signature locally on the server and
+returns a grade, SAN list, key type, and certificate/CSR match. For a purely
+local check:
+
+```bash
+openssl req -in request.csr -noout -verify
+openssl req -in request.csr -noout -text
+```
+
+## OpenSSL conversion cheat sheet
+
+| From → to | Command |
+| --- | --- |
+| PEM → DER | `openssl x509 -in cert.pem -outform DER -out cert.der` |
+| DER → PEM | `openssl x509 -inform DER -in cert.der -out cert.pem` |
+| PEM chain → PKCS#7 | `openssl crl2pkcs7 -nocrl -certfile chain.pem -out chain.p7b -outform DER` |
+| PKCS#7 → PEM | `openssl pkcs7 -in chain.p7b -print_certs -out chain.pem` |
+| PFX/P12 → PEM (local only) | `openssl pkcs12 -in bundle.p12 -nodes -out bundle.pem` |
+| PEM → PFX/P12 (local only) | `openssl pkcs12 -export -out bundle.p12 -inkey key.pem -in cert.pem -certfile chain.pem` |
+| CSR → DER | `openssl req -in request.csr -outform DER -out request.der` |
+| DER → CSR | `openssl req -inform DER -in request.der -out request.csr` |
+| PKIX public key → OpenSSH | `ssh-keygen -i -m PKCS8 -f public.pem > public.pub` |
+| OpenSSH → PKIX PEM | `ssh-keygen -e -m PKCS8 -f public.pub > public.pem` |
+| Inspect a certificate | `openssl x509 -in cert.pem -noout -text` |
+| Inspect a CSR | `openssl req -in request.csr -noout -text` |
+| Verify a chain | `openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem` |
+| Check expiry | `openssl x509 -in cert.pem -noout -dates` |
+| Live endpoint | `openssl s_client -connect example.com:443 -servername example.com -showcerts` |
+
+Check that a certificate and key match:
+
+```bash
+# RSA
+openssl x509 -in cert.pem -noout -modulus | openssl sha256
+openssl rsa -in key.pem -noout -modulus | openssl sha256
+
+# ECDSA / Ed25519
+openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl sha256
+openssl pkey -in key.pem -pubout -outform DER | openssl sha256
+```
+
+### Online converters and checkers
+
+The built-in converter handles public certificate formats. For formats that
+require a private key (PFX/P12, PKCS#8 with encryption, Java keystores), use
+OpenSSL locally. Never upload a private key to a website.
+
+Useful independent references:
+
+- [Qualys SSL Labs Server Test](https://www.ssllabs.com/ssltest/)
+- [DigiCert SSL Checker](https://www.digicert.com/ssl-checker)
+- [Mozilla SSL Configuration Generator](https://ssl-config.mozilla.org/)
+- [OpenSSL documentation](https://www.openssl.org/docs/)
+- [RFC 8996 — deprecating TLS 1.0/1.1](https://www.rfc-editor.org/rfc/rfc8996)
+
+They may retain your hostname, scan timestamps, and client IP. Scan only hosts
+you are authorized to test.
+
+## Safe SSH keys
+
+### Recommended key
+
+```bash
+ssh-keygen -t ed25519 -a 100 -C "roger@laptop"
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/id_ed25519
+chmod 644 ~/.ssh/id_ed25519.pub
+```
+
+- Use Ed25519 unless a documented compatibility requirement forces RSA.
+- Protect interactive private keys with a passphrase and `ssh-agent`.
+- One key per device/role. Keep an offline recovery key.
+- Rotate and revoke old keys; remove stale authorized_keys entries.
+- Never commit private keys. Only `.pub` files belong in Git.
+- Use `from=`, `command=`, `restrict`, and dedicated tunnel accounts where
+  possible.
+- For fleets, use an SSH CA with short-lived user/host certificates instead of
+  long-lived authorized_keys entries.
+
+### RSA compatibility
+
+```bash
+ssh-keygen -t rsa -b 4096 -a 100 -C "roger@laptop"
+```
+
+RSA 3072+ is the long-term baseline. The weak part is the SHA-1 `ssh-rsa`
+signature algorithm, disabled by default in OpenSSH 8.8+. Keep both ends on
+`rsa-sha2-256`/`rsa-sha2-512`; Ed25519 is still preferable.
+
+### Inspect and verify
+
+```bash
+ssh-keygen -lf ~/.ssh/id_ed25519.pub          # SHA-256 fingerprint
+ssh-keygen -E md5 -lf ~/.ssh/id_ed25519.pub   # legacy MD5, for comparison
+ssh-keyscan -t ed25519,ecdsa,rsa server.example.com
+ssh-keygen -lf ~/.ssh/authorized_keys         # find weak/old keys
+```
+
+### Restrict an authorized key
+
+```text
+from="203.0.113.10",command="/usr/bin/backup",restrict ssh-ed25519 AAAA... backup
+```
+
+Verify host-key fingerprints out of band and use SSHFP/DNSSEC where possible.
+Modern servers should offer Ed25519 and ECDSA and disable ssh-rsa/SHA-1 and DSA.
+
+## Architecture
+
+```text
+                         TLS / reverse proxy
+   internet / LAN                │
+                                 ▼
+                  :8080 public scanner (stateless page)
+                  ├─ live TLS / SSH scans (SSRF-guarded)
+                  ├─ pasted cert / CSR / converter
+                  └─ client metadata ──┐
+                                       │ SQLite (WAL)
+                  :9090 admin ─────────┘
+                  ├─ password + optional passkeys
+                  ├─ loopback / CIDR allowlist
+                  ├─ CSRF, strict CSP, no-store
+                  └─ scans, traffic, clients, blocklist, audit, purge
+```
+
+The two listeners are separate `http.Server` instances in one process. The
+public listener has no login, no cookies, no third-party scripts, and no public
+result IDs. The admin listener is bound to loopback by default and is never
+linked from the public page.
+
+Project layout:
+
+```text
+main.go                     startup, listeners, retention janitor
+internal/config             environment parsing and validation
+internal/store              SQLite schema and queries
+internal/netguard           target parsing, public-IP policy, dialing
+internal/tlsscan            live TLS, certificate/chain grading, HTTP probe
+internal/sshscan            SSH public-key and host-key analysis
+internal/certtool           CSR and format analysis/conversion
+internal/clientinfo         request metadata and browser-context capture
+internal/public             public HTTP handlers and API
+internal/admin              admin auth, sessions, passkeys, pages, actions
+internal/webui              embedded templates and static assets
+```
+
+## Configuration
+
+All settings are environment variables; see [`.env.example`](.env.example) for
+the annotated set. Important values:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | **required** | Admin password, minimum 12 characters. `ADMIN_PASSWORD_FILE` is also supported. |
+| `ADMIN_USER` | `admin` | Admin username. |
+| `ADMIN_SESSION_TTL` | `12h` | Browser session lifetime. |
+| `ADMIN_COOKIE_SECURE` | `auto` | `auto`, `true`, or `false` for the session cookie `Secure` flag. |
+| `ADMIN_LOGIN_MAX_FAILURES` | `10` | Failed attempts per socket peer before throttling. |
+| `ADMIN_LOGIN_WINDOW` | `15m` | Failure window. |
+| `ADMIN_ALLOWED_CIDRS` | loopback + private | Socket-peer allowlist for the admin listener. Empty means allow all. |
+| `WEBAUTHN_RPIDS` | empty | Comma-separated bare RP hostnames. Empty disables passkeys. |
+| `WEBAUTHN_ORIGINS` | empty | Comma-separated exact origins belonging to the RP IDs. |
+| `WEBAUTHN_RP_NAME` | `key-scanner admin` | Name shown by authenticators. |
+| `PUBLIC_ADDR` | `:8080` | Public listener inside the container. |
+| `ADMIN_ADDR` | `127.0.0.1:9090` | Admin listener; Compose publishes it on loopback by default. |
+| `DB_PATH` | `./data/key-scanner.db` | SQLite path. Compose sets `/data/key-scanner.db`. |
+| `TLS_SCAN_PORTS` | `443,8443` | Allowed live TLS ports. |
+| `SSH_SCAN_PORTS` | `22` | Allowed live SSH ports. |
+| `SSH_LIVE_ENABLED` | `true` | Enable the outbound SSH host probe. |
+| `SCAN_TIMEOUT` | `30s` | Overall live scan budget. |
+| `SCAN_RATE_PER_HOUR` | `20` | Per-client-IP live scan limit. |
+| `SCAN_MAX_CONCURRENT` | `4` | Global concurrent live scans. |
+| `MAX_BODY_BYTES` | `2097152` | Public API body limit (2 MiB; certificates are small). |
+| `MAX_ADMIN_BODY_BYTES` | `1048576` | Admin form body limit. |
+| `CLIENT_CAPTURE_HEADERS` | `true` | Store request headers for abuse investigation. |
+| `CLIENT_CAPTURE_COOKIES` | `false` | Store Cookie header values (redacted by default). |
+| `CLIENT_CONTEXT_ENABLED` | `true` | Accept browser fingerprint reports. |
+| `TRUST_PROXY` | `false` | Honor forwarding headers only from trusted peers. |
+| `TRUSTED_PROXY_CIDRS` | loopback + private | Peers allowed to supply forwarding headers. |
+| `RETENTION_DAYS` | `30` | Age retention; `0` disables. |
+| `MAX_DB_MB` | `1024` | Live database cap; `0` disables. |
+| `RETENTION_INTERVAL` | `10m` | Janitor cadence. |
+| `READ_HEADER_TIMEOUT` | `10s` | Slowloris protection. |
+| `READ_TIMEOUT` | `120s` | Full request deadline. |
+| `WRITE_TIMEOUT` | `120s` | Response deadline. |
+| `IDLE_TIMEOUT` | `120s` | Keep-alive idle deadline. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
+
+Compose-only host mappings: `PUBLIC_PORT`, `ADMIN_BIND_IP`, `ADMIN_PORT`.
+
+### Multiple passkey domains
+
+Passkeys are bound to one RP ID (hostname). To use several admin hostnames,
+configure each one and enroll a passkey through each origin:
+
+```dotenv
+WEBAUTHN_RPIDS=admin.example.com,admin.example.org
+WEBAUTHN_ORIGINS=https://admin.example.com,https://admin.example.org:8443
+```
+
+The login page selects the RP ID matching the hostname you opened. A credential
+enrolled on `admin.example.com` will not appear on `admin.example.org`; that is
+WebAuthn's security model, not a bug. Password login remains available as a
+fallback. Passkeys require HTTPS (or localhost).
+
+## Security model
+
+### Public scanner
+
+- **SSRF boundary.** The target hostname is resolved once. Every resolved
+  address must be public. The connection is then dialed by literal IP, so DNS
+  rebinding cannot redirect it. Private, loopback, link-local, CGNAT, multicast,
+  documentation, benchmark, and unspecified ranges are rejected.
+- **Port allowlist.** Only ports in `TLS_SCAN_PORTS` / `SSH_SCAN_PORTS` are
+  reachable. Arbitrary port scanning is not possible.
+- **Timeouts and concurrency.** Every outbound connection has a deadline;
+  the overall scan is capped by `SCAN_TIMEOUT`; live scans are limited globally
+  and per client IP.
+- **Redirects.** The header probe follows at most three redirects, only to the
+  same hostname and only to allowed ports; cross-host redirects are not followed.
+- **No private keys.** Public key parsing happens in the browser; private key
+  markers are rejected by the browser, the SSH API, the CSR parser, and the
+  converter. PKCS#12 is refused.
+- **No public result URLs.** Results are returned in the response and rendered
+  in the browser. The persisted copy is only accessible on the admin listener.
+- **Browser hardening.** Strict CSP, no inline scripts/styles, no third-party
+  resources, `frame-ancestors 'none'`, `nosniff`, no-referrer, COOP/CORP,
+  `Cache-Control: no-store`. The public page sets no application cookies.
+- **API friction.** JSON API calls require `Content-Type: application/json` and
+  `X-Requested-With: key-scanner`; CORS is not enabled.
+
+### Admin
+
+- Socket-peer CIDR allowlist; forwarding headers are never trusted for this
+  decision.
+- Loopback bind by default, published only on `127.0.0.1` by Compose.
+- Password login with constant-time comparison and a per-IP failure limiter.
+- Opaque 256-bit session token; only its SHA-256 hash is stored.
+- `HttpOnly`, `SameSite=Lax` session cookie; `Secure` when served over HTTPS.
+- Per-session CSRF token on every mutation.
+- Optional discoverable WebAuthn passkeys with per-RP credential storage.
+- Strict CSP, no-store, frame denial, no referrer, permissions policy.
+- Redacted `Cookie` and `Authorization` headers by default.
+- Audit log for login, scan deletion, notes, blocking, passkey changes, and purge.
+- Retention and purge controls; SQLite file mode `0600` in a `0700` directory.
+
+### Client metadata
+
+For abuse investigation, the public listener records technical request metadata:
+IP, remote port, method, path, host, protocol, headers (sensitive values
+redacted), user agent, referer, language, forwarded chain from trusted proxies,
+proxy TLS metadata, and an optional browser report containing screen, timezone,
+languages, CPU/memory hints, WebGL renderer, and storage estimate. If a trusted
+proxy supplies `CF-IPCountry`, `CF-ASN`, or `X-Geo-*`, those values are stored
+too. A random
+`X-Client-Tag` stored in `sessionStorage` correlates requests without a cookie.
+This data is never shown publicly. Retention defaults to 30 days and can be
+purged from the admin.
+
+The browser context is a privacy-sensitive feature. If you operate this service,
+publish your own notice and adjust `CLIENT_CONTEXT_ENABLED`, retention, and
+access controls to your policy.
+
+See [`SECURITY.md`](SECURITY.md) for the full threat model and deployment
+checklist.
+
+## API
+
+The public JSON API is same-origin and intended for the bundled UI. All POSTs
+need `Content-Type: application/json` and `X-Requested-With: key-scanner`.
+
+| Endpoint | Body | Result |
+| --- | --- | --- |
+| `POST /api/tls` | `{"mode":"live","target":"example.com"}` | TLS result |
+| `POST /api/tls` | `{"mode":"paste","pem":"...","host":"example.com"}` | chain report |
+| `POST /api/ssh/host` | `{"target":"server:22"}` | host-key result |
+| `POST /api/ssh/key` | `{"key":"ssh-ed25519 AAAA..."}` | public-key result |
+| `POST /api/ssh/key/report` | metadata from browser parser | `{"ok":true}` |
+| `POST /api/cert` | `{"pem":"...","host":"..."}` | chain report |
+| `POST /api/csr` | `{"csr":"...","cert":"...","host":"..."}` | CSR report |
+| `POST /api/convert` | `{"input":"..."}` or `{"base64":"..."}` | conversion |
+| `POST /api/context` | browser report JSON | `{"ok":true}` |
+| `GET /api/config` | — | allowed ports and limits |
+
+The admin listener also exposes `/metrics` (authenticated) for Prometheus.
+
+## Image builds (GHCR)
+
+`.github/workflows/container.yml` builds multi-architecture images
+(`linux/amd64`, `linux/arm64`) and pushes:
+
+- `latest` on `main`
+- `sha-<short>` on every main push
+- semver tags for `v*` tags
+- build provenance and SBOM
+
+Image: `ghcr.io/rogerbergling/key-scanner`.
+
+GitHub Container Registry packages from a new repository may default to
+**private**. Change the package visibility in the repository package settings
+if you want anonymous pulls. Pulling a private image requires
+`docker login ghcr.io -u <user> --password-stdin`.
+
+## Development
+
+Requires Go 1.27.4+.
+
+```bash
+make test          # go test ./...
+make race          # go test -race ./...
+make vet           # go vet ./...
+make build         # bin/key-scanner
+```
+
+Run locally:
+
+```bash
+export ADMIN_PASSWORD='local-dev-password-123'
+export DB_PATH=/tmp/key-scanner.db
+export ADMIN_ALLOWED_CIDRS=127.0.0.0/8
+go run .
+# public:  http://localhost:8080
+# admin:   http://127.0.0.1:9090  (admin / local-dev-password-123)
+```
+
+The tests cover SSRF policy, ratelimiters, certificate grading, CSR parsing,
+SSH key parsing, SQLite persistence, admin login/CSRF/allowlist, and public API
+behavior. Live scans are deliberately not part of the test suite; test them
+against hosts you control.
+
+## Limitations
+
+- The live scanner is a TLS client with its own protocol/cipher support. It can
+  measure what its Go `crypto/tls` stack can offer; a legacy protocol or cipher
+  unsupported by that stack is reported as a scanner limitation, not silently
+  as a pass.
+- Cipher enumeration uses one connection per TLS 1.2 suite. Some servers rate-limit
+  or behave differently under many handshakes.
+- Certificate Transparency log searches and AIA/CRL fetching are not performed;
+  embedded SCT presence and stapled OCSP are checked.
+- The SSH host probe performs key exchange only; it does not attempt
+  authentication, enumerate users, run commands, or transfer files.
+- The browser SSH parser is intentionally limited to common public-key formats.
+  It does not parse OpenSSH certificates; use `ssh-keygen -L` locally for those.
+- This is a single-admin application, not a multi-tenant account system.
+- No automatic redaction of notes/tags you write; treat them as sensitive.
+- The browser fingerprint report is what the browser exposes to this origin.
+  It is not a full device fingerprint and can be spoofed.
+
+## License
+
+No license has been declared for this repository. Treat it as private unless a
+license is added.

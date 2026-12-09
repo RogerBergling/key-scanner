@@ -1,0 +1,89 @@
+{{define "content"}}
+<div class="detail-head">
+  <div>
+    <p class="eyebrow">request detail</p>
+    <h1 class="mono break">{{.Request.Method}} {{.Request.Path}}</h1>
+    <p class="sub">Client <span class="mono">{{.Request.ClientIP}}</span> · {{fmtTime .Request.CreatedAt}} · status {{.Request.Status}}{{if .Request.Blocked}} · <span class="badge sev-critical">blocked</span>{{end}}</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn" href="/traffic">Back</a>
+    {{if .Scan}}<a class="btn" href="/scans/{{.Scan.ID}}">Open scan · {{.Scan.Grade}}</a>{{end}}
+    <form method="post" action="/traffic/{{.Request.ID}}/delete" data-confirm="Delete this request record?">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="btn danger" type="submit">Delete</button>
+    </form>
+  </div>
+</div>
+
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">overview</p><h2>Request</h2></div></div>
+      <dl class="kv wide">
+        <dt>Kind</dt><dd>{{.Request.Kind}}</dd>
+        <dt>Method</dt><dd class="mono">{{.Request.Method}}</dd>
+        <dt>Scheme / host</dt><dd class="mono">{{.Request.Scheme}}://{{.Request.Host}}</dd>
+        <dt>Path</dt><dd class="mono break">{{.Request.Path}}</dd>
+        <dt>Query</dt><dd class="mono break">{{if .Request.Query}}{{.Request.Query}}{{else}}—{{end}}</dd>
+        <dt>Protocol</dt><dd>{{.Request.Proto}}</dd>
+        <dt>Status</dt><dd>{{.Request.Status}}</dd>
+        <dt>Duration</dt><dd>{{durationMS .Request.DurationMS}}</dd>
+        <dt>Bytes</dt><dd>{{humanBytes .Request.Bytes}}</dd>
+        <dt>Client IP</dt><dd class="mono">{{.Request.ClientIP}}</dd>
+        <dt>Remote address</dt><dd class="mono">{{.Request.RemoteAddr}}:{{.Request.RemotePort}}</dd>
+        <dt>Client tag</dt><dd class="mono break">{{if .Request.ClientTag}}{{.Request.ClientTag}}{{else}}—{{end}}</dd>
+        <dt>Forwarded for</dt><dd class="mono break">{{if .Request.ForwardedFor}}{{.Request.ForwardedFor}}{{else}}—{{end}}</dd>
+        <dt>Country / ASN</dt><dd>{{if .Request.Country}}{{.Request.Country}}{{else}}—{{end}} / {{if .Request.ASN}}{{.Request.ASN}}{{else}}—{{end}}</dd>
+        <dt>User agent</dt><dd class="break">{{.Request.UserAgent}}</dd>
+        <dt>Referer</dt><dd class="break">{{if .Request.Referer}}{{.Request.Referer}}{{else}}—{{end}}</dd>
+        <dt>Language</dt><dd>{{if .Request.AcceptLanguage}}{{.Request.AcceptLanguage}}{{else}}—{{end}}</dd>
+        <dt>Scan</dt><dd>{{if .Scan}}<a class="mono" href="/scans/{{.Scan.ID}}">{{.Scan.Target}}</a>{{else}}—{{end}}</dd>
+        <dt>Error</dt><dd class="break">{{if .Request.Error}}{{.Request.Error}}{{else}}—{{end}}</dd>
+        <dt>ID</dt><dd class="mono break">{{.Request.ID}}</dd>
+      </dl>
+      {{if .Request.Blocked}}<div class="alert">This client is on the blocklist. The public scanner returned 403.</div>{{end}}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">raw</p><h2>Headers</h2></div><span class="quiet">sensitive values redacted</span></div>
+      {{if .Headers}}
+      <div class="table-wrap"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody>
+        {{range .Headers}}<tr><td class="mono">{{.Name}}</td><td class="mono break">{{.Value}}{{if .Redacted}} <span class="badge sev-low">redacted</span>{{end}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{else}}<p class="empty">No headers captured.</p>{{end}}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">browser report</p><h2>Client fingerprint</h2></div></div>
+      {{if eq .Browser "{}"}}<p class="empty">No browser context report for this request.</p>{{else}}<pre class="mono-block">{{.Browser}}</pre>{{end}}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">transport</p><h2>TLS / proxy metadata</h2></div></div>
+      <pre class="mono-block">{{.TLS}}</pre>
+    </section>
+  </div>
+
+  <aside class="detail-side">
+    <section class="card">
+      <p class="eyebrow">response</p>
+      <h2>Actions</h2>
+      {{if .AlreadyBlocked}}
+      <p class="muted">This client IP is already blocked.</p>
+      <a class="btn" href="/blocklist">Manage blocklist</a>
+      {{else}}
+      <form method="post" action="/traffic/{{.Request.ID}}/block" data-confirm="Block {{.Request.ClientIP}} from the public scanner?">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="btn danger" type="submit">Block client IP</button>
+      </form>
+      <p class="fine">Blocks the exact client IP. Use the Blocklist page to add a CIDR.</p>
+      {{end}}
+    </section>
+
+    <section class="card">
+      <p class="eyebrow">note</p>
+      <p class="fine">Collected metadata is for abuse investigation and operational security. Do not republish it. Retention is configurable in <code>.env</code> and can be purged from the admin.</p>
+    </section>
+  </aside>
+</div>
+{{end}}

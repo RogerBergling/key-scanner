@@ -1,0 +1,571 @@
+package tlsscan
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/RogerBergling/key-scanner/internal/model"
+	"github.com/RogerBergling/key-scanner/internal/netguard"
+	"golang.org/x/crypto/ocsp"
+)
+
+// Live scans a public TLS endpoint. The caller must pass a configured
+// netguard.Guard; this function never resolves or dials anything itself.
+func Live(ctx context.Context, guard *netguard.Guard, raw string, timeout time.Duration) (*Result, error) {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	scanCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	start := time.Now()
+
+	target, err := guard.ParseTarget(scanCtx, raw, 443)
+	if err != nil {
+		return nil, err
+	}
+	result := &Result{
+		Target:    target.Host,
+		Address:   target.Address(),
+		ScannedAt: time.Now().UTC(),
+	}
+	for _, ip := range target.IPs {
+		result.IPs = append(result.IPs, ip.String())
+	}
+
+	versions := []struct {
+		name string
+		ver  uint16
+	}{
+		{"TLS 1.3", tls.VersionTLS13},
+		{"TLS 1.2", tls.VersionTLS12},
+		{"TLS 1.1", tls.VersionTLS11},
+		{"TLS 1.0", tls.VersionTLS10},
+	}
+	var base *tls.ConnectionState
+	var baseIP netip.Addr
+	for _, v := range versions {
+		state, ip, hsErr := handshakeAny(scanCtx, guard, target, v.ver, nil)
+		info := ProtocolInfo{Version: v.name, Supported: hsErr == nil}
+		if hsErr == nil && state != nil {
+			info.Cipher = tls.CipherSuiteName(state.CipherSuite)
+			if base == nil {
+				copyState := *state
+				base = &copyState
+				baseIP = ip
+			}
+		} else if hsErr != nil {
+			info.Error = cleanTLSError(hsErr)
+			if strings.Contains(strings.ToLower(hsErr.Error()), "unsupported versions") {
+				result.Notes = append(result.Notes, "The scanner's TLS library refused to negotiate "+v.name+"; support for that legacy version could not be measured.")
+				info.Error = "scanner cannot test this legacy protocol version"
+			}
+		}
+		result.Protocols = append(result.Protocols, info)
+	}
+	if base == nil {
+		return nil, fmt.Errorf("TLS handshake failed for TLS 1.2 and 1.3: %s", lastProtocolError(result.Protocols))
+	}
+	result.ALPN = base.NegotiatedProtocol
+
+	// Certificate and chain analysis.
+	report := AnalyzeCertificates(base.PeerCertificates, target.Host)
+	result.Certificate = report.Leaf
+	result.Chain = report.Chain
+	result.Trusted = report.Trusted
+	result.TrustError = report.TrustError
+	result.VerifiedBy = report.VerifiedBy
+	result.Findings = append(result.Findings, report.Findings...)
+
+	hostnameOK := true
+	if len(base.PeerCertificates) > 0 {
+		if err := base.PeerCertificates[0].VerifyHostname(target.Host); err != nil {
+			hostnameOK = false
+		}
+	}
+
+	// OCSP stapling.
+	result.OCSP = inspectOCSP(base, base.PeerCertificates)
+	result.Findings = append(result.Findings, ocspFindings(result.OCSP, report.Leaf)...)
+
+	// Protocol findings.
+	result.Findings = append(result.Findings, protocolFindings(result.Protocols)...)
+
+	// Cipher enumeration (TLS 1.2 only; TLS 1.3 suites are not configurable).
+	if protocolSupported(result.Protocols, "TLS 1.2") {
+		result.Ciphers = enumerateCiphers(scanCtx, guard, target, baseIP)
+		result.Findings = append(result.Findings, cipherFindings(result.Ciphers)...)
+	}
+	for _, p := range result.Protocols {
+		if p.Version == "TLS 1.3" && p.Supported && p.Cipher != "" {
+			result.Findings = append(result.Findings, finding("tls.tls13cipher", "TLS", "TLS 1.3 cipher negotiated", "info", "pass", p.Cipher+" is an AEAD cipher with forward secrecy.", ""))
+			break
+		}
+	}
+	if !protocolSupported(result.Protocols, "TLS 1.3") {
+		result.Findings = append(result.Findings, finding("tls.no13", "TLS", "TLS 1.3 is not offered", "medium", "warn",
+			"TLS 1.3 removes legacy cryptography, reduces handshake latency, and is supported by every current browser.",
+			"Enable TLS 1.3 on the reverse proxy or server if the software supports it."))
+	} else {
+		result.Findings = append(result.Findings, finding("tls.tls13", "TLS", "TLS 1.3 is supported", "info", "pass", "Modern protocol with a reduced attack surface.", ""))
+	}
+
+	// HTTP, HSTS, and header probe.
+	result.HTTP = ProbeHTTP(scanCtx, guard, target)
+	result.Findings = append(result.Findings, httpFindings(result.HTTP, target.Port)...)
+
+	if !hostnameOK {
+		// AnalyzeCertificates already emits cert.hostname; keep the flag for
+		// grade capping without duplicating the finding.
+	} else {
+		if report.Leaf != nil {
+			result.Findings = append(result.Findings, finding("cert.hostname_ok", "Certificate", "Certificate matches the hostname", "info", "pass", target.Host+" is covered by the leaf certificate.", ""))
+		}
+	}
+
+	result.Grade, result.Score, result.Summary = Grade(result.Findings, report.Trusted, hostnameOK)
+	result.DurationMS = time.Since(start).Milliseconds()
+	result.Findings = sortFindings(result.Findings)
+	return result, nil
+}
+
+func handshakeAny(ctx context.Context, guard *netguard.Guard, target netguard.Target, version uint16, suites []uint16) (*tls.ConnectionState, netip.Addr, error) {
+	var last error
+	for _, ip := range target.IPs {
+		attemptCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		state, err := handshake(attemptCtx, guard, ip, target.Port, target.Host, target.IsIP, version, suites)
+		cancel()
+		if err == nil {
+			return state, ip, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = errors.New("no address available")
+	}
+	return nil, netip.Addr{}, last
+}
+
+func handshake(ctx context.Context, guard *netguard.Guard, ip netip.Addr, port int, host string, isIP bool, version uint16, suites []uint16) (*tls.ConnectionState, error) {
+	conn, err := guard.DialIP(ctx, ip, port)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, // chain is verified and graded manually
+		MinVersion:         version,
+		MaxVersion:         version,
+		CipherSuites:       suites,
+		NextProtos:         []string{"h2", "http/1.1"},
+	}
+	if !isIP {
+		cfg.ServerName = host
+	}
+	client := tls.Client(conn, cfg)
+	if err := client.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	state := client.ConnectionState()
+	return &state, nil
+}
+
+func enumerateCiphers(ctx context.Context, guard *netguard.Guard, target netguard.Target, ip netip.Addr) []CipherInfo {
+	type suite struct {
+		id     uint16
+		name   string
+		secure bool
+	}
+	insecure := map[uint16]bool{}
+	for _, s := range tls.InsecureCipherSuites() {
+		insecure[s.ID] = true
+	}
+	var suites []suite
+	seen := map[uint16]bool{}
+	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		if seen[s.ID] || !supportsTLS12(s.SupportedVersions) {
+			continue
+		}
+		seen[s.ID] = true
+		suites = append(suites, suite{id: s.ID, name: s.Name, secure: !insecure[s.ID] && !weakCipherName(s.Name)})
+	}
+	if len(suites) == 0 {
+		return nil
+	}
+
+	jobs := make(chan suite)
+	out := make(chan CipherInfo, len(suites))
+	var wg sync.WaitGroup
+	workers := 4
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for s := range jobs {
+				probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+				_, err := handshake(probeCtx, guard, ip, target.Port, target.Host, target.IsIP, tls.VersionTLS12, []uint16{s.id})
+				cancel()
+				out <- CipherInfo{
+					Name:      s.name,
+					ID:        s.id,
+					Supported: err == nil,
+					Secure:    s.secure,
+					Forward:   strings.Contains(s.name, "ECDHE") || strings.Contains(s.name, "DHE"),
+					AEAD:      strings.Contains(s.name, "GCM") || strings.Contains(s.name, "CHACHA20") || strings.Contains(s.name, "POLY1305") || strings.Contains(s.name, "CCM"),
+				}
+			}
+		}()
+	}
+	go func() {
+		for _, s := range suites {
+			jobs <- s
+		}
+		close(jobs)
+		wg.Wait()
+		close(out)
+	}()
+	var list []CipherInfo
+	for c := range out {
+		list = append(list, c)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Supported != list[j].Supported {
+			return list[i].Supported
+		}
+		return list[i].Name < list[j].Name
+	})
+	return list
+}
+
+func inspectOCSP(state *tls.ConnectionState, certs []*x509.Certificate) OCSPInfo {
+	info := OCSPInfo{Stapled: len(state.OCSPResponse) > 0}
+	if !info.Stapled {
+		return info
+	}
+	var issuer *x509.Certificate
+	if len(certs) > 1 {
+		issuer = certs[1]
+	}
+	resp, err := ocsp.ParseResponse(state.OCSPResponse, issuer)
+	if err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	info.Status = ocspStatus(resp.Status)
+	info.ThisUpdate = resp.ThisUpdate
+	info.NextUpdate = resp.NextUpdate
+	if !resp.NextUpdate.IsZero() && time.Now().After(resp.NextUpdate) {
+		info.Error = "stapled OCSP response is expired"
+	}
+	return info
+}
+
+func ocspStatus(s int) string {
+	switch s {
+	case ocsp.Good:
+		return "good"
+	case ocsp.Revoked:
+		return "revoked"
+	case ocsp.Unknown:
+		return "unknown"
+	default:
+		return fmt.Sprintf("status(%d)", s)
+	}
+}
+
+func ocspFindings(info OCSPInfo, leaf *CertInfo) []model.Finding {
+	var out []model.Finding
+	if info.Stapled {
+		switch info.Status {
+		case "good":
+			out = append(out, finding("ocsp.stapled", "OCSP", "OCSP response is stapled and good", "info", "pass", "Clients can check revocation without contacting the CA.", ""))
+		case "revoked":
+			out = append(out, finding("ocsp.revoked", "OCSP", "Stapled OCSP response says the certificate is revoked", "critical", "fail", "The CA has revoked this certificate.", "Stop using it immediately and reissue."))
+		default:
+			out = append(out, finding("ocsp.status", "OCSP", "Stapled OCSP response is not good", "medium", "warn", "Status: "+info.Status+".", "Investigate the CA status and reissue if needed."))
+		}
+		if info.Error != "" {
+			out = append(out, finding("ocsp.invalid", "OCSP", "Stapled OCSP response could not be validated", "medium", "warn", info.Error, "Check the server's OCSP stapling configuration and clock."))
+		}
+	} else {
+		out = append(out, finding("ocsp.missing", "OCSP", "No OCSP response is stapled", "low", "warn",
+			"Stapling improves privacy and latency. Browsers fall back to fetching revocation data from the CA.",
+			"Enable OCSP stapling in the reverse proxy/server and verify it after certificate renewal."))
+	}
+	if leaf != nil && leaf.MustStaple && !info.Stapled {
+		out = append(out, finding("ocsp.must_staple", "OCSP", "Certificate requires must-staple but no response is stapled", "high", "fail",
+			"The TLS Feature extension commits the certificate to OCSP stapling.", "Fix stapling or reissue without must-staple."))
+	}
+	return out
+}
+
+func protocolFindings(protocols []ProtocolInfo) []model.Finding {
+	var out []model.Finding
+	old := false
+	for _, p := range protocols {
+		if (p.Version == "TLS 1.0" || p.Version == "TLS 1.1") && p.Supported {
+			old = true
+		}
+	}
+	if old {
+		out = append(out, finding("tls.old", "TLS", "Deprecated TLS 1.0/1.1 is enabled", "high", "fail",
+			"TLS 1.0 and 1.1 are deprecated (RFC 8996), lack modern AEAD constructions, and fail PCI DSS and many security baselines.",
+			"Disable TLS 1.0 and 1.1. Require TLS 1.2+ and prefer TLS 1.3."))
+	} else {
+		out = append(out, finding("tls.versions", "TLS", "No deprecated TLS versions were negotiated", "info", "pass", "TLS 1.2 and 1.3 only.", ""))
+	}
+	if !protocolSupported(protocols, "TLS 1.2") {
+		out = append(out, finding("tls.no12", "TLS", "TLS 1.2 is not available", "medium", "warn",
+			"Some clients and middleboxes still require TLS 1.2 even when TLS 1.3 works.", "Enable TLS 1.2 alongside TLS 1.3 unless you intentionally target a closed client population."))
+	}
+	return out
+}
+
+func cipherFindings(ciphers []CipherInfo) []model.Finding {
+	var out []model.Finding
+	var supported int
+	var weak, noAEAD, noForward []string
+	for _, c := range ciphers {
+		if !c.Supported {
+			continue
+		}
+		supported++
+		if !c.Secure {
+			weak = append(weak, c.Name)
+		}
+		if !c.AEAD {
+			noAEAD = append(noAEAD, c.Name)
+		}
+		if !c.Forward {
+			noForward = append(noForward, c.Name)
+		}
+	}
+	if supported == 0 {
+		return out
+	}
+	if len(weak) > 0 {
+		out = append(out, finding("tls.weak_cipher", "TLS", "Weak TLS 1.2 cipher suites are enabled", "critical", "fail",
+			"Supported weak suites: "+strings.Join(weak, ", ")+".", "Disable RC4, 3DES, DES, NULL, and EXPORT suites."))
+	} else {
+		out = append(out, finding("tls.no_weak_cipher", "TLS", "No weak TLS 1.2 cipher suites accepted", "info", "pass", fmt.Sprintf("%d modern suites accepted.", supported), ""))
+	}
+	if len(noForward) > 0 {
+		out = append(out, finding("cipher.forward", "TLS", "TLS 1.2 without forward secrecy is enabled", "high", "fail",
+			"Supported non-PFS suites: "+strings.Join(noForward, ", ")+". A stolen private key can decrypt past traffic.",
+			"Restrict TLS 1.2 to ECDHE/DHE suites and enable TLS 1.3."))
+	} else {
+		out = append(out, finding("cipher.forward_ok", "TLS", "All observed TLS 1.2 ciphers use forward secrecy", "info", "pass", "ECDHE/DHE only.", ""))
+	}
+	if len(noAEAD) > 0 {
+		out = append(out, finding("cipher.cbc", "TLS", "CBC-mode cipher suites are enabled", "medium", "warn",
+			"Supported non-AEAD suites: "+strings.Join(noAEAD, ", ")+". CBC has a long history of padding-oracle bugs.",
+			"Prefer AES-GCM and ChaCha20-Poly1305; disable CBC suites where clients allow it."))
+	}
+	return out
+}
+
+func httpFindings(info *HTTPInfo, port int) []model.Finding {
+	if info == nil {
+		return nil
+	}
+	var out []model.Finding
+	if info.Error != "" && info.HTTPSStatus == 0 {
+		out = append(out, finding("http.probe", "HTTP", "HTTPS header probe failed", "low", "warn", info.Error, "Verify the server responds on the scanned port."))
+		return out
+	}
+	if port == 443 {
+		if info.HTTPError != "" {
+			out = append(out, finding("http.plain", "HTTP", "Plain HTTP port 80 did not respond", "info", "info", info.HTTPError, "This is fine if the host intentionally serves no HTTP."))
+		} else if info.RedirectToHTTPS {
+			out = append(out, finding("http.redirect", "HTTP", "HTTP redirects to HTTPS", "info", "pass", "Plain HTTP traffic is redirected to the encrypted origin.", ""))
+		} else {
+			out = append(out, finding("http.redirect", "HTTP", "Plain HTTP does not redirect to HTTPS", "medium", "fail",
+				fmt.Sprintf("http:// returned status %d.", info.HTTPStatus), "Redirect all HTTP requests to the same host over HTTPS with 301/308."))
+		}
+	}
+	if info.HSTS.Present {
+		switch {
+		case info.HSTS.MaxAge < 15552000:
+			out = append(out, finding("hsts", "HTTP", "HSTS max-age is too short", "medium", "warn",
+				fmt.Sprintf("Strict-Transport-Security max-age is %d seconds; use at least 15552000 (180 days), ideally 31536000.", info.HSTS.MaxAge),
+				"Set max-age=31536000; includeSubDomains; preload once every subdomain is HTTPS-ready."))
+		case !info.HSTS.IncludeSubDomain:
+			out = append(out, finding("hsts", "HTTP", "HSTS is present but does not include subdomains", "low", "warn",
+				"Without includeSubDomains, a subdomain can still downgrade or set cookies for the parent domain.", "Add includeSubDomains after confirming every subdomain supports HTTPS."))
+		default:
+			out = append(out, finding("hsts", "HTTP", "HSTS is enforced", "info", "pass",
+				fmt.Sprintf("max-age=%d%s%s.", info.HSTS.MaxAge, boolSuffix(info.HSTS.IncludeSubDomain, "; includeSubDomains"), boolSuffix(info.HSTS.Preload, "; preload")), ""))
+		}
+	} else {
+		out = append(out, finding("hsts", "HTTP", "HSTS is missing", "medium", "fail",
+			"Without Strict-Transport-Security, the first request can be downgraded or SSL-stripped.",
+			"Add Strict-Transport-Security: max-age=31536000; includeSubDomains; preload over HTTPS."))
+	}
+	if info.HSTS.Present && info.HSTS.Preload && info.HSTS.MaxAge >= 31536000 && info.HSTS.IncludeSubDomain {
+		out = append(out, finding("hsts.preload", "HTTP", "HSTS is preload-ready", "info", "pass", "Long max-age, subdomains, and preload are set. Submit the domain at hstspreload.org if desired.", ""))
+	}
+
+	csp := info.Headers["Content-Security-Policy"]
+	if csp == "" {
+		out = append(out, finding("headers.csp", "Headers", "Content-Security-Policy is missing", "medium", "warn",
+			"CSP is the primary browser mitigation for cross-site scripting and injected third-party scripts.", "Deploy a restrictive CSP and test it in report-only mode first."))
+	} else if strings.Contains(strings.ToLower(csp), "unsafe-inline") || strings.Contains(strings.ToLower(csp), "unsafe-eval") {
+		out = append(out, finding("headers.csp", "Headers", "Content-Security-Policy allows unsafe inline/eval", "low", "warn",
+			"unsafe-inline or unsafe-eval significantly weakens XSS protection.", "Remove unsafe-* and use nonces or hashes for scripts."))
+	} else {
+		out = append(out, finding("headers.csp", "Headers", "Content-Security-Policy is present", "info", "pass", truncate(csp, 160), ""))
+	}
+
+	frame := info.Headers["X-Frame-Options"]
+	frameCSP := strings.Contains(strings.ToLower(csp), "frame-ancestors")
+	if frame == "" && !frameCSP {
+		out = append(out, finding("headers.frame", "Headers", "Clickjacking protection is missing", "medium", "warn",
+			"Neither X-Frame-Options nor CSP frame-ancestors is set.", "Set X-Frame-Options: DENY (or SAMEORIGIN) and CSP frame-ancestors 'none'."))
+	} else {
+		out = append(out, finding("headers.frame", "Headers", "Clickjacking protection is present", "info", "pass", frame+boolSuffix(frameCSP, " CSP frame-ancestors"), ""))
+	}
+
+	if !strings.EqualFold(info.Headers["X-Content-Type-Options"], "nosniff") {
+		out = append(out, finding("headers.nosniff", "Headers", "X-Content-Type-Options: nosniff is missing", "low", "warn",
+			"Without nosniff, some browsers may MIME-sniff responses and execute unexpected content.", "Send X-Content-Type-Options: nosniff."))
+	} else {
+		out = append(out, finding("headers.nosniff", "Headers", "MIME sniffing is disabled", "info", "pass", "nosniff is set.", ""))
+	}
+	ref := strings.ToLower(info.Headers["Referrer-Policy"])
+	if ref == "" {
+		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is missing", "low", "warn",
+			"The default policy can leak full URLs to third parties.", "Use strict-origin-when-cross-origin or no-referrer."))
+	} else if ref == "unsafe-url" || ref == "no-referrer-when-downgrade" {
+		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is weak", "low", "warn", ref, "Use strict-origin-when-cross-origin or no-referrer."))
+	} else {
+		out = append(out, finding("headers.referrer", "Headers", "Referrer-Policy is set", "info", "pass", ref, ""))
+	}
+	if info.Headers["Permissions-Policy"] == "" {
+		out = append(out, finding("headers.permissions", "Headers", "Permissions-Policy is missing", "low", "warn",
+			"Powerful browser features remain available to embedded content and scripts.", "Deny camera, microphone, geolocation, and other features you do not use."))
+	}
+	if bannerLeaks(info.Server, info.PoweredBy) {
+		out = append(out, finding("server.banner", "Headers", "Server banner exposes software details", "low", "warn",
+			"Server: "+info.Server+" X-Powered-By: "+info.PoweredBy, "Remove version numbers and X-Powered-By to reduce fingerprinting."))
+	}
+	for _, c := range info.Cookies {
+		if !c.Secure || !c.HTTPOnly || strings.EqualFold(c.SameSite, "none") || c.SameSite == "" || !c.PrefixOK {
+			var details []string
+			if !c.Secure {
+				details = append(details, "missing Secure")
+			}
+			if !c.HTTPOnly {
+				details = append(details, "missing HttpOnly")
+			}
+			if c.SameSite == "" {
+				details = append(details, "missing SameSite")
+			} else if strings.EqualFold(c.SameSite, "none") && !c.Secure {
+				details = append(details, "SameSite=None without Secure")
+			}
+			if !c.PrefixOK {
+				details = append(details, "cookie prefix rules violated")
+			}
+			out = append(out, finding("cookie."+c.Name, "Cookies", "Cookie flags need attention: "+c.Name, "medium", "warn",
+				strings.Join(details, ", ")+". Value not captured.", "Set Secure; HttpOnly; SameSite=Lax or Strict unless cross-site use is required."))
+		}
+	}
+	return out
+}
+
+func bannerLeaks(server, poweredBy string) bool {
+	for _, s := range []string{server, poweredBy} {
+		if s == "" {
+			continue
+		}
+		for _, r := range s {
+			if r >= '0' && r <= '9' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sortFindings(in []model.Finding) []model.Finding {
+	out := append([]model.Finding(nil), in...)
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, rj := severityRank(out[i].Severity), severityRank(out[j].Severity)
+		if ri != rj {
+			return ri > rj
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func protocolSupported(protocols []ProtocolInfo, version string) bool {
+	for _, p := range protocols {
+		if p.Version == version {
+			return p.Supported
+		}
+	}
+	return false
+}
+
+func lastProtocolError(protocols []ProtocolInfo) string {
+	for _, p := range protocols {
+		if p.Error != "" {
+			return p.Version + ": " + p.Error
+		}
+	}
+	return "unknown error"
+}
+
+func cleanTLSError(err error) string {
+	s := err.Error()
+	if len(s) > 300 {
+		s = s[:300] + "…"
+	}
+	return s
+}
+
+func supportsTLS12(versions []uint16) bool {
+	if len(versions) == 0 {
+		return true
+	}
+	for _, v := range versions {
+		if v == tls.VersionTLS12 {
+			return true
+		}
+	}
+	return false
+}
+
+func weakCipherName(name string) bool {
+	upper := strings.ToUpper(name)
+	for _, bad := range []string{"RC4", "3DES", "DES_", "_DES_", "NULL", "EXPORT"} {
+		if strings.Contains(upper, bad) {
+			return true
+		}
+	}
+	return false
+}
+
+func boolSuffix(v bool, text string) string {
+	if v {
+		return text
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

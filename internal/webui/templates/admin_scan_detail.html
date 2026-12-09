@@ -1,0 +1,199 @@
+{{define "content"}}
+<div class="detail-head">
+  <div>
+    <p class="eyebrow">scan detail</p>
+    <div class="detail-title-row">
+      {{template "gradeBadge" (or .Scan.Grade "—")}}
+      <div>
+        <h1 class="break">{{.Scan.Target}}</h1>
+        {{template "scanMeta" .Scan}}
+      </div>
+    </div>
+  </div>
+  <div class="head-actions">
+    <a class="btn" href="/scans">Back</a>
+    <a class="btn" href="/traffic?q={{urlquery .Scan.ClientIP}}">Client traffic</a>
+    <form method="post" action="/scans/{{.Scan.ID}}/delete" data-confirm="Delete this scan permanently?" data-confirm-word="delete">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="btn danger" type="submit">Delete scan</button>
+    </form>
+  </div>
+</div>
+
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">verdict</p><h2>{{if eq .Scan.Status "ok"}}Completed{{else}}Scan error{{end}}</h2></div><span class="score-big">{{.Scan.Score}}<small>/100</small></span></div>
+      <p class="summary">{{.Scan.Summary}}</p>
+      {{if .Scan.Error}}<div class="alert">{{.Scan.Error}}</div>{{end}}
+      {{template "findings" .Findings}}
+    </section>
+
+    {{with .TLS}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">endpoint</p><h2>Certificate and trust</h2></div><span class="quiet mono">{{.Address}}</span></div>
+      <div class="mini-grid">
+        <div class="mini"><span>Trusted</span><b class="{{if .Trusted}}ok{{else}}bad{{end}}">{{yesno .Trusted}}</b></div>
+        <div class="mini"><span>Verified root</span><b class="break">{{if .VerifiedBy}}{{.VerifiedBy}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>ALPN</span><b>{{if .ALPN}}{{.ALPN}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>OCSP</span><b>{{if .OCSP.Stapled}}{{.OCSP.Status}}{{else}}not stapled{{end}}</b></div>
+        <div class="mini"><span>Duration</span><b>{{durationMS .DurationMS}}</b></div>
+        <div class="mini"><span>IPs</span><b class="mono break">{{range $i, $ip := .IPs}}{{if $i}}, {{end}}{{$ip}}{{end}}</b></div>
+      </div>
+      {{if .TrustError}}<p class="alert">{{.TrustError}}</p>{{end}}
+      {{template "certChain" .Chain}}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">protocol</p><h2>TLS versions</h2></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Version</th><th>Supported</th><th>Cipher</th><th>Error</th></tr></thead><tbody>
+        {{range .Protocols}}<tr><td>{{.Version}}</td><td>{{if .Supported}}<span class="ok">yes</span>{{else}}<span class="muted">no</span>{{end}}</td><td class="mono">{{.Cipher}}</td><td class="quiet break">{{.Error}}</td></tr>{{end}}
+      </tbody></table></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">cipher suites</p><h2>TLS 1.2 probes</h2></div></div>
+      {{if .Ciphers}}
+      <div class="table-wrap"><table><thead><tr><th>Cipher</th><th>Accepted</th><th>Secure</th><th>PFS</th><th>AEAD</th></tr></thead><tbody>
+        {{range .Ciphers}}<tr><td class="mono break">{{.Name}}</td><td>{{if .Supported}}<span class="ok">yes</span>{{else}}<span class="muted">no</span>{{end}}</td><td>{{if .Secure}}<span class="ok">yes</span>{{else}}<span class="bad">no</span>{{end}}</td><td>{{yesno .Forward}}</td><td>{{yesno .AEAD}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{else}}<p class="empty">TLS 1.2 was not available, so suites were not enumerated.</p>{{end}}
+    </section>
+
+    {{with .HTTP}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">web policy</p><h2>HTTPS, HSTS, headers</h2></div></div>
+      <div class="mini-grid">
+        <div class="mini"><span>HTTP → HTTPS</span><b class="{{if .RedirectToHTTPS}}ok{{else}}warn{{end}}">{{yesno .RedirectToHTTPS}}</b></div>
+        <div class="mini"><span>HTTP status</span><b>{{.HTTPStatus}}</b></div>
+        <div class="mini"><span>HTTPS status</span><b>{{.HTTPSStatus}}</b></div>
+        <div class="mini"><span>HSTS</span><b>{{if .HSTS.Present}}max-age={{.HSTS.MaxAge}}{{if .HSTS.IncludeSubDomain}}; includeSubDomains{{end}}{{if .HSTS.Preload}}; preload{{end}}{{else}}missing{{end}}</b></div>
+        <div class="mini"><span>Server</span><b class="break">{{if .Server}}{{.Server}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>Final URL</span><b class="mono break">{{.FinalURL}}</b></div>
+      </div>
+      {{if .Error}}<p class="alert">{{.Error}}</p>{{end}}
+      {{if .HTTPError}}<p class="quiet">Port 80: {{.HTTPError}}</p>{{end}}
+      {{if .Headers}}
+      <div class="table-wrap"><table><thead><tr><th>Header</th><th>Value</th></tr></thead><tbody>
+        {{range $name, $value := .Headers}}<tr><td class="mono">{{$name}}</td><td class="mono break">{{$value}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{end}}
+      {{if .Cookies}}
+      <h3 class="subhead">Cookie flags (values not stored)</h3>
+      <div class="table-wrap"><table><thead><tr><th>Name</th><th>Secure</th><th>HttpOnly</th><th>SameSite</th><th>Prefix</th></tr></thead><tbody>
+        {{range .Cookies}}<tr><td class="mono">{{.Name}}</td><td>{{yesno .Secure}}</td><td>{{yesno .HTTPOnly}}</td><td>{{if .SameSite}}{{.SameSite}}{{else}}—{{end}}</td><td>{{if .PrefixOK}}ok{{else}}violated{{end}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{end}}
+    </section>
+    {{end}}
+    {{end}}
+
+    {{with .Cert}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">offline chain</p><h2>Certificate analysis</h2></div><span class="quiet">{{yesno .Trusted}} trusted</span></div>
+      {{if .TrustError}}<p class="alert">{{.TrustError}}</p>{{end}}
+      {{template "certChain" .Chain}}
+    </section>
+    {{end}}
+
+    {{with .SSHHost}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">ssh host</p><h2>Host keys and algorithms</h2></div><span class="quiet mono">{{.Address}}</span></div>
+      <div class="mini-grid">
+        <div class="mini"><span>Banner</span><b class="mono break">{{if .Banner}}{{.Banner}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>Software</span><b>{{if .Software}}{{.Software}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>HASSH</span><b class="mono break">{{if .Kex.HASSH}}{{.Kex.HASSH}}{{else}}—{{end}}</b></div>
+        <div class="mini"><span>HASSH server</span><b class="mono break">{{if .Kex.HASSHServer}}{{.Kex.HASSHServer}}{{else}}—{{end}}</b></div>
+      </div>
+      {{template "sshHostKeys" .Keys}}
+      {{if .Kex.KexAlgorithms}}
+      <h3 class="subhead">Advertised algorithms</h3>
+      <div class="table-wrap"><table><thead><tr><th>Category</th><th>Algorithms</th></tr></thead><tbody>
+        <tr><td>KEX</td><td class="mono break">{{range $i, $a := .Kex.KexAlgorithms}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>
+        <tr><td>Host key</td><td class="mono break">{{range $i, $a := .Kex.HostKeyAlgs}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>
+        <tr><td>Cipher C→S</td><td class="mono break">{{range $i, $a := .Kex.EncryptionC2S}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>
+        <tr><td>Cipher S→C</td><td class="mono break">{{range $i, $a := .Kex.EncryptionS2C}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>
+        <tr><td>MAC C→S</td><td class="mono break">{{range $i, $a := .Kex.MACC2S}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>
+        <tr><td>MAC S→C</td><td class="mono break">{{range $i, $a := .Kex.MACS2C}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>
+      </tbody></table></div>
+      {{end}}
+    </section>
+    {{end}}
+
+    {{with .SSHKey}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">client-side ssh key</p><h2>Public key report</h2></div><span class="quiet">reported by browser</span></div>
+      <div class="mini-grid">
+        <div class="mini"><span>Type</span><b class="mono">{{.Type}}</b></div>
+        <div class="mini"><span>Bits</span><b>{{.Bits}}</b></div>
+        <div class="mini"><span>Format</span><b>{{.Format}}</b></div>
+        <div class="mini"><span>Comment</span><b class="break">{{if .Comment}}{{.Comment}}{{else}}—{{end}}</b></div>
+      </div>
+      <p class="mono break">{{.FingerprintSHA256}}</p>
+      {{if .AuthorizedKey}}<pre class="mono-block">{{.AuthorizedKey}}</pre>{{end}}
+    </section>
+    {{end}}
+
+    {{with .CSR}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">csr</p><h2>Certificate signing request</h2></div><span class="badge {{if .SignatureValid}}sev-pass{{else}}sev-critical{{end}}">{{if .SignatureValid}}signature valid{{else}}signature invalid{{end}}</span></div>
+      <div class="mini-grid">
+        <div class="mini"><span>Subject</span><b class="break">{{.Subject}}</b></div>
+        <div class="mini"><span>Key</span><b>{{.PublicKeyAlgorithm}} {{.KeyBits}}</b></div>
+        <div class="mini"><span>Signature</span><b>{{.SignatureAlgorithm}}</b></div>
+        <div class="mini"><span>Cert match</span><b>{{derefBool .CertMatch}}</b></div>
+      </div>
+      {{if .DNSNames}}<p class="mono break">SAN: {{range $i, $n := .DNSNames}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
+    </section>
+    {{end}}
+
+    {{with .Convert}}
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">conversion</p><h2>{{.Kind}} · {{.Count}}</h2></div></div>
+      {{if .PEM}}<pre class="mono-block">{{.PEM}}</pre>{{end}}
+      {{if .Text}}<pre class="mono-block">{{.Text}}</pre>{{end}}
+    </section>
+    {{end}}
+
+    <section class="card">
+      <div class="card-head"><div><p class="eyebrow">raw</p><h2>Structured result</h2></div></div>
+      <details><summary class="btn small">Show JSON</summary><pre class="mono-block">{{.RawJSON}}</pre></details>
+    </section>
+  </div>
+
+  <aside class="detail-side">
+    <section class="card">
+      <p class="eyebrow">investigation</p>
+      <h2>Notes &amp; tags</h2>
+      <form method="post" action="/scans/{{.Scan.ID}}/meta" class="stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="check"><input type="checkbox" name="starred" value="1" {{if .Scan.Starred}}checked{{end}}> Star this scan</label>
+        <label for="note">Note</label>
+        <textarea id="note" name="note" rows="6" placeholder="Triage notes, ticket reference, authorization…">{{.Scan.Note}}</textarea>
+        <label for="tags">Tags</label>
+        <input id="tags" name="tags" type="text" value="{{.Scan.Tags}}" placeholder="customer, renewal, incident">
+        <button class="btn primary" type="submit">Save</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <p class="eyebrow">client</p>
+      <h2>Request identity</h2>
+      <dl class="kv">
+        <dt>Client IP</dt><dd class="mono">{{.Scan.ClientIP}}</dd>
+        <dt>Client tag</dt><dd class="mono break">{{if .Scan.ClientTag}}{{.Scan.ClientTag}}{{else}}—{{end}}</dd>
+        <dt>User agent</dt><dd class="break">{{short .Scan.UserAgent 220}}</dd>
+        <dt>Created</dt><dd>{{fmtTime .Scan.CreatedAt}}</dd>
+        <dt>Duration</dt><dd>{{durationMS .Scan.DurationMS}}</dd>
+        <dt>Status</dt><dd>{{.Scan.Status}}</dd>
+        <dt>ID</dt><dd class="mono break">{{.Scan.ID}}</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <p class="eyebrow">privacy</p>
+      <p class="fine">This view is only available on the private admin listener. Public scan responses are generated from the same result but are not retrievable from the public page.</p>
+    </section>
+  </aside>
+</div>
+{{end}}

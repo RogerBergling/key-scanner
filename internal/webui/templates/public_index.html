@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>key-scanner — future-proof TLS and SSH</title>
+  <meta name="description" content="Scan a website certificate chain, TLS configuration, HTTPS headers, and SSH keys. Learn how to create and convert certificates safely.">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/public.css">
+  <script src="/static/public.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">k</span>
+      <span class="brand-text">key-scanner<small>tls · ssh · keys</small></span>
+    </a>
+    <nav class="tabs" aria-label="Scanner sections">
+      <button class="tab active" data-tab="tls" type="button">Website TLS</button>
+      <button class="tab" data-tab="ssh" type="button">SSH keys</button>
+      <button class="tab" data-tab="certs" type="button">CSR &amp; certs</button>
+      <button class="tab" data-tab="convert" type="button">Convert</button>
+      <button class="tab" data-tab="guides" type="button">Guides</button>
+    </nav>
+    <span class="header-badge" title="Results are generated for you; collected client metadata is only visible in the private admin app.">public scanner</span>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">certificate intelligence</p>
+        <h1>Is your certificate<br><span>future proof?</span></h1>
+        <p class="lede">Inspect a live TLS endpoint or paste a chain. Check the trust path, key strength, signature algorithm, protocol support, HSTS, OCSP stapling, and browser-facing headers. Then check your SSH keys the same way.</p>
+        <div class="hero-notes">
+          <span><b>01</b> live chain validation</span>
+          <span><b>02</b> SSRF-guarded probes</span>
+          <span><b>03</b> client-side SSH parsing</span>
+        </div>
+      </div>
+      <div class="hero-card">
+        <p class="eyebrow">public results</p>
+        <p>Scan output is returned to your browser. Technical request metadata is stored privately for abuse investigations and is <strong>never shown on this page</strong>.</p>
+        <p class="fine">Only scan systems you own or have written permission to test.</p>
+      </div>
+    </section>
+
+    <section class="panel active" id="tab-tls" aria-labelledby="tls-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">website tls</p>
+          <h2 id="tls-heading">Scan a certificate and TLS stack</h2>
+          <p class="sub">Live mode connects from this server. Paste mode grades a PEM chain offline. Neither mode exposes your scan results on a public URL.</p>
+        </div>
+        <span class="pill">ports {{range $i, $p := .TLSPorts}}{{if $i}}, {{end}}{{$p}}{{end}}</span>
+      </div>
+
+      <div class="grid-2">
+        <form class="card form-card" id="tls-form" autocomplete="off">
+          <div class="segmented" role="group" aria-label="TLS scan mode">
+            <label><input type="radio" name="tls-mode" value="live" checked><span>Live scan</span></label>
+            <label><input type="radio" name="tls-mode" value="paste"><span>Paste PEM</span></label>
+          </div>
+
+          <div id="tls-live-fields">
+            <label for="tls-target">Hostname or URL</label>
+            <input id="tls-target" name="target" type="text" inputmode="url" placeholder="example.com or https://example.com" spellcheck="false">
+            <p class="hint">Allowed ports: {{range $i, $p := .TLSPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. Private, loopback, link-local, and documentation addresses are blocked.</p>
+          </div>
+
+          <div id="tls-paste-fields" class="hidden">
+            <label for="tls-pem">Certificate chain (PEM)</label>
+            <textarea id="tls-pem" name="pem" rows="9" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" spellcheck="false"></textarea>
+            <label for="tls-paste-host">Hostname to match <span class="optional">(optional)</span></label>
+            <input id="tls-paste-host" name="host" type="text" placeholder="www.example.com" spellcheck="false">
+          </div>
+
+          <div class="form-actions">
+            <button class="btn primary" type="submit" id="tls-submit">Scan TLS</button>
+            <span class="fine">Rate limit: {{.RatePerHour}} scans/hour per client.</span>
+          </div>
+          <p class="notice">Live scans make several TLS connections: protocol versions, one probe per cipher suite, and a header request. No page content is stored.</p>
+        </form>
+
+        <aside class="card checks-card">
+          <p class="eyebrow">what gets graded</p>
+          <ul class="check-list">
+            <li><span>Chain</span> public trust, intermediate completeness, order, expiry, path</li>
+            <li><span>Key</span> RSA size, ECDSA curve, Ed25519, signature algorithm</li>
+            <li><span>Policy</span> 200-day CA/B limit, 90-day best practice, SAN coverage</li>
+            <li><span>Protocol</span> TLS 1.0–1.3, cipher suites, forward secrecy, AEAD</li>
+            <li><span>Revocation</span> OCSP stapling, must-staple, SCT presence</li>
+            <li><span>Web</span> HTTPS redirect, HSTS, CSP, frame protection, cookie flags</li>
+          </ul>
+          <p class="fine">Grades are diagnostic, not a compliance certification. A and A+ require a trusted chain and a modern configuration.</p>
+        </aside>
+      </div>
+
+      <div id="tls-progress" class="progress-card hidden" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <div><strong id="tls-progress-title">Resolving target</strong><p id="tls-progress-text">Preparing a guarded outbound connection…</p></div>
+      </div>
+      <div id="tls-error" class="alert hidden" role="alert"></div>
+      <div id="tls-result" class="result hidden"></div>
+    </section>
+
+    <section class="panel" id="tab-ssh" aria-labelledby="ssh-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">ssh</p>
+          <h2 id="ssh-heading">Check SSH public keys and host keys</h2>
+          <p class="sub">Public key parsing happens in your browser. Only key metadata and the fingerprint are reported to the private admin. Private keys are never accepted.</p>
+        </div>
+        <span class="pill">hybrid</span>
+      </div>
+
+      <div class="grid-2">
+        <form class="card form-card" id="ssh-key-form" autocomplete="off">
+          <p class="card-title">Analyze an SSH public key</p>
+          <p class="sub">Paste an authorized_keys line, RFC4716 key, PKIX PEM public key, or upload a <code>.pub</code> file.</p>
+          <label for="ssh-key-input">Public key</label>
+          <textarea id="ssh-key-input" rows="6" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@host" spellcheck="false"></textarea>
+          <label class="file-label" for="ssh-key-file">Or upload a public key file</label>
+          <input id="ssh-key-file" type="file" accept=".pub,.pem,.txt,text/plain">
+          <div class="form-actions">
+            <button class="btn primary" type="submit">Analyze key</button>
+            <span class="fine">Parsed locally in this browser.</span>
+          </div>
+          <p class="notice">If the input looks like a private key, it is rejected before any network request. Do not paste private keys anywhere.</p>
+        </form>
+
+        <form class="card form-card" id="ssh-host-form" autocomplete="off">
+          <p class="card-title">Live host key check</p>
+          <p class="sub">The server performs SSH key exchange only. It does not authenticate, run commands, or transfer files.</p>
+          <label for="ssh-host-input">Host or host:port</label>
+          <input id="ssh-host-input" type="text" placeholder="git.example.com or server:2222" spellcheck="false">
+          <p class="hint">Allowed ports: {{range $i, $p := .SSHPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. Only public internet addresses are reachable.</p>
+          {{if .SSHLiveEnabled}}
+          <div class="form-actions">
+            <button class="btn primary" type="submit">Check host keys</button>
+            <span class="fine">Expected time: 5–20 seconds.</span>
+          </div>
+          {{else}}
+          <p class="notice">Live SSH host scanning is disabled by the operator. Public-key analysis above still works.</p>
+          {{end}}
+        </form>
+      </div>
+
+      <div id="ssh-key-error" class="alert hidden" role="alert"></div>
+      <div id="ssh-key-result" class="result hidden"></div>
+      <div id="ssh-host-progress" class="progress-card hidden" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <div><strong>Probing host keys</strong><p>Testing Ed25519, ECDSA, RSA-SHA2, and legacy algorithms…</p></div>
+      </div>
+      <div id="ssh-host-error" class="alert hidden" role="alert"></div>
+      <div id="ssh-host-result" class="result hidden"></div>
+
+      <div class="grid-2 guide-inline">
+        <article class="card">
+          <p class="eyebrow">safe default</p>
+          <h3>Use Ed25519</h3>
+          <pre><code>ssh-keygen -t ed25519 -a 100 -C "roger@laptop"
+chmod 600 ~/.ssh/id_ed25519
+chmod 644 ~/.ssh/id_ed25519.pub</code></pre>
+          <p class="fine">Ed25519 is compact, fast, deterministic, and free of RSA parameter choices. Use a hardware-backed key or passphrase-protected key for interactive logins.</p>
+        </article>
+        <article class="card">
+          <p class="eyebrow">legacy compatibility</p>
+          <h3>If you must use RSA</h3>
+          <pre><code>ssh-keygen -t rsa -b 4096 -a 100 -C "roger@laptop"
+ssh -Q key   # list supported key types
+ssh -Q sig   # list supported signature algorithms</code></pre>
+          <p class="fine">RSA 3072+ is the minimum long-term baseline. The weak part is the SHA-1 <code>ssh-rsa</code> signature, disabled by default in OpenSSH 8.8+. Keep both ends on rsa-sha2-256/512.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-certs" aria-labelledby="certs-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">csr &amp; certificates</p>
+          <h2 id="certs-heading">Test a CSR or inspect a chain</h2>
+          <p class="sub">Verify a CSR signature, inspect SANs and key strength, check that a certificate matches the CSR, or grade a pasted chain with no outbound connection.</p>
+        </div>
+        <span class="pill">offline</span>
+      </div>
+
+      <div class="grid-2">
+        <form class="card form-card" id="csr-form" autocomplete="off">
+          <p class="card-title">CSR test</p>
+          <label for="csr-input">Certificate signing request (PEM or DER as base64)</label>
+          <textarea id="csr-input" rows="7" placeholder="-----BEGIN CERTIFICATE REQUEST-----&#10;...&#10;-----END CERTIFICATE REQUEST-----" spellcheck="false"></textarea>
+          <label for="csr-cert">Issued certificate <span class="optional">(optional match check)</span></label>
+          <textarea id="csr-cert" rows="5" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" spellcheck="false"></textarea>
+          <label for="csr-host">Hostname to check <span class="optional">(optional)</span></label>
+          <input id="csr-host" type="text" placeholder="www.example.com" spellcheck="false">
+          <div class="form-actions"><button class="btn primary" type="submit">Test CSR</button></div>
+        </form>
+
+        <form class="card form-card" id="cert-form" autocomplete="off">
+          <p class="card-title">Certificate or chain analysis</p>
+          <label for="cert-input">PEM chain or single certificate</label>
+          <textarea id="cert-input" rows="11" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" spellcheck="false"></textarea>
+          <label for="cert-host">Hostname to match <span class="optional">(optional)</span></label>
+          <input id="cert-host" type="text" placeholder="example.com" spellcheck="false">
+          <div class="form-actions"><button class="btn primary" type="submit">Analyze chain</button></div>
+        </form>
+      </div>
+
+      <div id="csr-error" class="alert hidden" role="alert"></div>
+      <div id="csr-result" class="result hidden"></div>
+      <div id="cert-error" class="alert hidden" role="alert"></div>
+      <div id="cert-result" class="result hidden"></div>
+
+      <article class="card guide-inline">
+        <p class="eyebrow">safe csr recipe</p>
+        <h3>Create an ECDSA P-256 key and CSR with SANs</h3>
+        <pre><code>cat &gt; csr.cnf &lt;&lt;'EOF'
+[req]
+prompt = no
+distinguished_name = dn
+req_extensions = ext
+[dn]
+CN = www.example.com
+O = Example AB
+C = SE
+[ext]
+subjectAltName = @alt
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+[alt]
+DNS.1 = www.example.com
+DNS.2 = example.com
+EOF
+
+openssl ecparam -name prime256v1 -genkey -noout -out example.key
+chmod 600 example.key
+openssl req -new -key example.key -out example.csr -config csr.cnf
+openssl req -in example.csr -noout -verify
+openssl req -in example.csr -noout -text</code></pre>
+        <p class="fine">For Ed25519, use <code>openssl genpkey -algorithm ED25519 -out example.key</code>. Never send the private key to a CA or an online checker. CAs only need the CSR and proof of domain control.</p>
+      </article>
+    </section>
+
+    <section class="panel" id="tab-convert" aria-labelledby="convert-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">converter</p>
+          <h2 id="convert-heading">Convert certificate formats</h2>
+          <p class="sub">PEM, DER, PKCS#7/.p7b, PKIX public keys, OpenSSH public keys, and CSR input. Private keys and PKCS#12 are intentionally refused.</p>
+        </div>
+        <span class="pill">public material only</span>
+      </div>
+
+      <form class="card form-card" id="convert-form" autocomplete="off">
+        <label for="convert-input">Paste or upload a certificate, chain, PKCS#7, CSR, or public key</label>
+        <textarea id="convert-input" rows="10" placeholder="Paste PEM or base64 DER here" spellcheck="false"></textarea>
+        <label class="file-label" for="convert-file">Or upload a file</label>
+        <input id="convert-file" type="file" accept=".pem,.crt,.cer,.der,.p7b,.p7c,.csr,.req,.pub,.txt">
+        <div class="form-actions"><button class="btn primary" type="submit">Convert</button></div>
+        <p class="notice"><strong>Private keys and .p12/.pfx files are refused by design.</strong> Use the local OpenSSL commands below. An online converter that asks for a private key can steal it.</p>
+      </form>
+
+      <div id="convert-error" class="alert hidden" role="alert"></div>
+      <div id="convert-result" class="result hidden"></div>
+
+      <article class="card guide-inline">
+        <p class="eyebrow">local conversion cheat sheet</p>
+        <h3>OpenSSL commands for every common format</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>From → to</th><th>Command</th></tr></thead>
+            <tbody>
+              <tr><td>PEM → DER</td><td><code>openssl x509 -in cert.pem -outform DER -out cert.der</code></td></tr>
+              <tr><td>DER → PEM</td><td><code>openssl x509 -inform DER -in cert.der -out cert.pem</code></td></tr>
+              <tr><td>PEM chain → PKCS#7</td><td><code>openssl crl2pkcs7 -nocrl -certfile chain.pem -out chain.p7b -outform DER</code></td></tr>
+              <tr><td>PKCS#7 → PEM</td><td><code>openssl pkcs7 -in chain.p7b -print_certs -out chain.pem</code></td></tr>
+              <tr><td>PFX/P12 → PEM</td><td><code>openssl pkcs12 -in bundle.p12 -nodes -out bundle.pem</code></td></tr>
+              <tr><td>PEM → PFX/P12</td><td><code>openssl pkcs12 -export -out bundle.p12 -inkey key.pem -in cert.pem -certfile chain.pem</code></td></tr>
+              <tr><td>CSR → DER</td><td><code>openssl req -in request.csr -outform DER -out request.der</code></td></tr>
+              <tr><td>DER → CSR</td><td><code>openssl req -inform DER -in request.der -out request.csr</code></td></tr>
+              <tr><td>PKIX public key → OpenSSH</td><td><code>ssh-keygen -i -m PKCS8 -f public.pem &gt; public.pub</code></td></tr>
+              <tr><td>OpenSSH → PKIX PEM</td><td><code>ssh-keygen -e -m PKCS8 -f public.pub &gt; public.pem</code></td></tr>
+              <tr><td>Inspect any certificate</td><td><code>openssl x509 -in cert.pem -noout -text</code></td></tr>
+              <tr><td>Verify a chain</td><td><code>openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Use a disposable directory, keep private keys at mode 600, and prefer your local OpenSSL. The reputable online checkers linked in the Guides tab are fine for public certificates, never for private keys.</p>
+      </article>
+    </section>
+
+    <section class="panel" id="tab-guides" aria-labelledby="guides-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">field guide</p>
+          <h2 id="guides-heading">Build certificates and keys that age well</h2>
+          <p class="sub">The rules that matter, the OpenSSL commands, and the places to verify the result. Updated for 2026 certificate lifetimes.</p>
+        </div>
+        <span class="pill">2026</span>
+      </div>
+
+      <div class="guide-grid">
+        <article class="card guide">
+          <p class="eyebrow">tls · strategy</p>
+          <h3>What “future proof” means</h3>
+          <ul>
+            <li><strong>Trust path:</strong> the leaf verifies to a publicly trusted root and the server sends every required intermediate. Missing intermediates break Android and some CLI clients even when your desktop browser works.</li>
+            <li><strong>Key:</strong> ECDSA P-256 or Ed25519 for new deployments; RSA 3072+ if compatibility requires it. RSA 2048 is still accepted but no longer the long-term baseline.</li>
+            <li><strong>Signature:</strong> SHA-256 or stronger. SHA-1 and MD5 are broken and rejected.</li>
+            <li><strong>Lifetime:</strong> the CA/Browser Forum maximum for publicly trusted TLS certificates is 200 days from March 2026, 100 days from March 2027, and 47 days from March 2029. Aim for 90 days or less and automate renewal.</li>
+            <li><strong>Protocols:</strong> TLS 1.3 preferred, TLS 1.2 required for compatibility. Disable TLS 1.0/1.1, RC4, 3DES, and CBC-only suites where possible.</li>
+            <li><strong>Revocation:</strong> staple OCSP responses and monitor them after renewals. Consider must-staple only once stapling is reliable.</li>
+            <li><strong>Transparency:</strong> public certificates should have embedded SCTs. Monitor Certificate Transparency for unexpected issuance.</li>
+            <li><strong>Transport policy:</strong> redirect HTTP to HTTPS and send a long HSTS policy. Add CSP, nosniff, frame protection, and a referrer policy.</li>
+          </ul>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">tls · creation</p>
+          <h3>Create a key, CSR, and certificate</h3>
+          <p>Public CA (recommended): generate the key locally, send only the CSR, complete domain validation, and install the returned chain.</p>
+          <pre><code># 1. ECDSA P-256 private key, mode 600
+openssl ecparam -name prime256v1 -genkey -noout -out example.key
+chmod 600 example.key
+
+# 2. CSR with SANs (use the csr.cnf from the CSR tab)
+openssl req -new -key example.key -out example.csr -config csr.cnf
+
+# 3. Verify locally before sending anything
+openssl req -in example.csr -noout -verify
+openssl req -in example.csr -noout -text
+
+# 4. After the CA returns the certificate, check the chain
+openssl verify -CAfile root.pem -untrusted chain.pem cert.pem
+openssl x509 -in cert.pem -noout -subject -issuer -dates -ext subjectAltName</code></pre>
+          <p class="fine">ACME/Certbot, Caddy, Traefik, and cert-manager automate steps 2–4. Prefer them over manual renewal.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">tls · self-signed lab</p>
+          <h3>Self-signed certificates for testing only</h3>
+          <pre><code># Modern self-signed cert with SAN, valid 90 days
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -keyout lab.key -out lab.crt -days 90 -nodes \
+  -subj "/CN=lab.internal" \
+  -addext "subjectAltName=DNS:lab.internal,IP:127.0.0.1" \
+  -addext "keyUsage=critical,digitalSignature" \
+  -addext "extendedKeyUsage=serverAuth"
+
+# Trust it only on the machine that needs it
+# Linux: copy lab.crt to /usr/local/share/ca-certificates/ and run update-ca-certificates
+# macOS: security add-trusted-cert -d -r trustRoot -k ~/Library/Keychains/login.keychain lab.crt</code></pre>
+          <p class="fine">Self-signed certificates are correctly graded F for public use. Never ask visitors to click through a warning for a production service.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">tls · verification</p>
+          <h3>CSR and chain checks</h3>
+          <ul>
+            <li>CSR signature: <code>openssl req -in request.csr -noout -verify</code></li>
+            <li>CSR details and SANs: <code>openssl req -in request.csr -noout -text</code></li>
+            <li>Certificate/CSR public key match: compare SHA-256 moduli (RSA) or public key DER (ECDSA/Ed25519).</li>
+            <li>Chain: <code>openssl verify -CAfile root.pem -untrusted chain.pem leaf.pem</code></li>
+            <li>Expiry: <code>openssl x509 -in cert.pem -noout -dates</code></li>
+            <li>Live endpoint: <code>openssl s_client -connect example.com:443 -servername example.com -showcerts</code></li>
+          </ul>
+          <p>Use the <button class="linklike" type="button" data-goto="certs">CSR &amp; certs tab</button> for an online inspection that does not retain the pasted material. Public material only.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">ssh · strategy</p>
+          <h3>Create safe SSH keys</h3>
+          <ul>
+            <li><strong>Algorithm:</strong> Ed25519 unless you have a documented compatibility requirement. ECDSA P-256 is acceptable. RSA 3072+ only for legacy systems; DSA is obsolete.</li>
+            <li><strong>Passphrase:</strong> always protect interactive private keys. Use <code>ssh-agent</code>; on macOS use Keychain, on GNOME use the keyring.</li>
+            <li><strong>Permissions:</strong> <code>~/.ssh</code> 700, private keys 600, public keys 644. Never commit private keys.</li>
+            <li><strong>One key per device/role.</strong> Rotate and revoke old keys. Keep an offline recovery key.</li>
+            <li><strong>Authorized keys:</strong> restrict with <code>from=</code>, <code>command=</code>, <code>restrict</code>, and dedicated tunnel users. Review additions; a stolen key is a backdoor.</li>
+            <li><strong>Host keys:</strong> publish fingerprints out of band; use SSHFP/DNSSEC where possible. Modern servers should offer Ed25519 and ECDSA, and disable ssh-rsa/SHA-1 and DSA.</li>
+            <li><strong>Certificates:</strong> for fleets, use an SSH CA with short-lived user/host certificates instead of long-lived authorized_keys.</li>
+          </ul>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">ssh · operations</p>
+          <h3>SSH commands worth memorizing</h3>
+          <pre><code># Generate the recommended key
+ssh-keygen -t ed25519 -a 100 -C "roger@laptop"
+
+# Show fingerprints (SHA-256 and legacy MD5)
+ssh-keygen -lf ~/.ssh/id_ed25519.pub
+ssh-keygen -E md5 -lf ~/.ssh/id_ed25519.pub
+
+# Check a server's host keys
+ssh-keyscan -t ed25519,ecdsa,rsa server.example.com
+
+# Find weak/old keys in an authorized_keys file
+ssh-keygen -lf ~/.ssh/authorized_keys
+
+# Restrict a key to one source and command
+from="203.0.113.10",command="/usr/bin/backup",restrict ssh-ed25519 AAAA... backup
+
+# Disable SHA-1 RSA signatures on a client
+# ~/.ssh/config
+Host *
+    HostKeyAlgorithms +ssh-ed25519,rsa-sha2-512,rsa-sha2-256
+    PubkeyAcceptedAlgorithms +ssh-ed25519,rsa-sha2-512,rsa-sha2-256</code></pre>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">reference</p>
+          <h3>Compare with other checkers</h3>
+          <ul class="link-list">
+            <li><a href="https://www.ssllabs.com/ssltest/" target="_blank" rel="noopener noreferrer">Qualys SSL Labs</a> — deep protocol/cipher simulation and a well-known grade.</li>
+            <li><a href="https://www.digicert.com/ssl-checker" target="_blank" rel="noopener noreferrer">DigiCert SSL Checker</a> — quick chain/issuer check.</li>
+            <li><a href="https://www.keystash.io/guides/how-to-generate-the-best-ssh-keys.html" target="_blank" rel="noopener noreferrer">Keystash SSH key guide</a> — another practical key-generation reference.</li>
+            <li><a href="https://ssl-config.mozilla.org/" target="_blank" rel="noopener noreferrer">Mozilla SSL Configuration Generator</a> — copy-paste server configs.</li>
+            <li><a href="https://www.openssl.org/docs/" target="_blank" rel="noopener noreferrer">OpenSSL documentation</a> — authoritative command reference.</li>
+            <li><a href="https://www.rfc-editor.org/rfc/rfc8996" target="_blank" rel="noopener noreferrer">RFC 8996</a> — why TLS 1.0/1.1 must go.</li>
+          </ul>
+          <p class="fine">Online checkers see your hostname and make outbound connections. Scan only systems you are authorized to test. For private keys, the only safe converter is local OpenSSL.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">privacy</p>
+          <h3>What this service collects</h3>
+          <p>The public page is stateless: no account, no public result URL, no third-party scripts, no advertising. The server records technical request metadata (IP, headers, user agent, timing, and optional browser fingerprint) for abuse investigation and capacity planning. It is visible only in the private admin app. The browser fingerprint report contains what your browser exposes to this origin — screen, timezone, language, CPU/memory hints, WebGL renderer, and storage estimate. Cookies and authorization headers are redacted by default.</p>
+          <p class="fine">This is a self-hosted security tool. If you operate it, publish your own retention and privacy notice.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>key-scanner {{.Version}} · self-hosted · {{range $i, $p := .TLSPorts}}{{if $i}}, {{end}}tls:{{$p}}{{end}}</span>
+    <span>Built for defenders. Scan with authorization.</span>
+  </footer>
+
+  <div id="client-context" data-enabled="{{.ClientContextEnabled}}" hidden></div>
+</body>
+</html>

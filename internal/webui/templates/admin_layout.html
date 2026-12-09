@@ -1,0 +1,65 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · key-scanner admin</title>
+  <meta name="color-scheme" content="dark">
+  <meta name="csrf-token" content="{{.CSRF}}">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script src="/static/admin.js" defer></script>
+  <script src="/static/passkeys.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">k</span>
+        <span class="brand-text">key-scanner<small>private admin</small></span>
+      </a>
+      <nav class="nav" aria-label="Admin sections">
+        <a href="/" class="{{if eq .Active "dashboard"}}active{{end}}"><span class="nav-icon">◇</span>Dashboard</a>
+        <a href="/scans" class="{{if eq .Active "scans"}}active{{end}}"><span class="nav-icon">⌁</span>Scans</a>
+        <a href="/traffic" class="{{if eq .Active "traffic"}}active{{end}}"><span class="nav-icon">≡</span>Traffic</a>
+        <a href="/clients" class="{{if eq .Active "clients"}}active{{end}}"><span class="nav-icon">◉</span>Clients</a>
+        <a href="/blocklist" class="{{if eq .Active "blocklist"}}active{{end}}"><span class="nav-icon">⊘</span>Blocklist</a>
+        <a href="/security" class="{{if eq .Active "security"}}active{{end}}"><span class="nav-icon">⚿</span>Security</a>
+        <a href="/audit" class="{{if eq .Active "audit"}}active{{end}}"><span class="nav-icon">▤</span>Audit log</a>
+        <a href="/purge" class="{{if eq .Active "purge"}}active{{end}}"><span class="nav-icon">⌫</span>Purge</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="live"><span class="live-dot"></span>private</span>
+        <span class="version">{{.Version}}</span>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="crumb"><span class="crumb-root">admin</span><span class="slash">/</span><span>{{.Title}}</span></div>
+        <div class="top-actions">
+          <span class="quiet">{{fmtTime .Now}}</span>
+          <span class="user">{{.User}}</span>
+          <form method="post" action="/logout">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <button class="quiet linkbtn" type="submit">sign out</button>
+          </form>
+        </div>
+      </header>
+
+      <main class="content" id="content">
+        {{if .Flash}}<div class="flash ok-flash">{{.Flash}}</div>{{end}}
+        {{if .Error}}<div class="flash err-flash">{{.Error}}</div>{{end}}
+        {{template "content" .}}
+      </main>
+
+      <footer class="foot">
+        <span>key-scanner {{.Version}}</span>
+        <span>Collected client metadata is private. Public results are never stored at a public URL.</span>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>{{end}}
