@@ -254,6 +254,13 @@ analysis is offline and reports public trust separately from internal chain
 consistency. A private CA chain is still graded F for public use, which is
 correct: public clients do not trust it unless you installed the root.
 
+### SSH host key
+
+Enter the hostname or IP address and an explicit port. The port must be listed
+in `SSH_SCAN_PORTS`; the default allowlist is `22,2222`. Add your custom SSH port
+to that environment value and restart the service to allow it. The scanner
+performs key exchange only and aborts after the host key.
+
 ### SSH public key
 
 Paste an authorized_keys line or upload a `.pub` file. Parsing happens in the
@@ -582,7 +589,7 @@ the annotated set. Important values:
 | `ADMIN_ADDR` | `127.0.0.1:9090` | Admin listener; Compose publishes it on loopback by default. |
 | `DB_PATH` | `./data/key-scanner.db` | SQLite path. Compose sets `/data/key-scanner.db`. |
 | `TLS_SCAN_PORTS` | `443,8443` | Allowed live TLS ports. |
-| `SSH_SCAN_PORTS` | `22` | Allowed live SSH ports. |
+| `SSH_SCAN_PORTS` | `22,2222` | Allowed live SSH ports; the SSH form has an explicit port field checked against this list. |
 | `SSH_LIVE_ENABLED` | `true` | Enable the outbound SSH host probe. |
 | `SCAN_TIMEOUT` | `30s` | Overall live scan budget. |
 | `SCAN_RATE_PER_HOUR` | `20` | Per-client-IP live scan limit. |

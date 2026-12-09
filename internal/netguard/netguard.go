@@ -93,6 +93,40 @@ func New(ports []int, timeout time.Duration) *Guard {
 	}
 }
 
+// WithPort returns a host:port target with the requested port, accepting a
+// bare host, URL, host:port, or IPv6 literal. The port allowlist is still
+// enforced later by ParseTarget.
+func WithPort(raw string, port int) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", errors.New("port must be between 1 and 65535")
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("enter a hostname or IP")
+	}
+	host, _, err := splitTarget(raw, port)
+	if err != nil {
+		return "", err
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" {
+		return "", errors.New("target hostname is empty")
+	}
+	if strings.ContainsAny(host, " \t\r\n/\\@?#") {
+		return "", errors.New("target contains invalid characters")
+	}
+	if strings.Contains(host, "%") {
+		return "", errors.New("IPv6 zone identifiers are not allowed")
+	}
+	if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return net.JoinHostPort(addr.String(), strconv.Itoa(port)), nil
+	}
+	if strings.Contains(host, ":") {
+		return "", errors.New("invalid hostname")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
 // ParseTarget validates raw input and resolves every address. The target is
 // rejected if any resolved address is not global unicast outside the reserved
 // ranges above, if the port is not allowed, or if userinfo/paths are abused.

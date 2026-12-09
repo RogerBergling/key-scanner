@@ -1017,12 +1017,16 @@
       resultBox.classList.add("hidden");
       resultBox.replaceChildren();
       const target = document.getElementById("ssh-host-input").value.trim();
-      if (!target) return showError("ssh-host-error", "Enter a hostname or host:port.");
+      const port = parseInt(document.getElementById("ssh-host-port").value, 10);
+      if (!target) return showError("ssh-host-error", "Enter a hostname or IP address.");
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        return showError("ssh-host-error", "Enter a port between 1 and 65535.");
+      }
       const btn = sshHostForm.querySelector('button[type="submit"]');
       setBusy(btn, true, "Probing…");
       show(progress, true);
       try {
-        const data = await api("/api/ssh/host", { target });
+        const data = await api("/api/ssh/host", { target, port });
         resultBox.appendChild(renderSSHHost(data));
         show(resultBox, true);
         scrollToResult(resultBox);

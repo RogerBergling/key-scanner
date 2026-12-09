@@ -118,3 +118,37 @@ func TestParseCIDRList(t *testing.T) {
 		t.Fatal("expected invalid input error")
 	}
 }
+
+func TestWithPort(t *testing.T) {
+	cases := []struct {
+		raw  string
+		port int
+		want string
+	}{
+		{"example.com", 2222, "example.com:2222"},
+		{"https://example.com/path", 8443, "example.com:8443"},
+		{"example.com:22", 2222, "example.com:2222"},
+		{"2001:db8::1", 22, "[2001:db8::1]:22"},
+		{"[2001:db8::1]:22", 2222, "[2001:db8::1]:2222"},
+	}
+	for _, tc := range cases {
+		got, err := WithPort(tc.raw, tc.port)
+		if err != nil || got != tc.want {
+			t.Errorf("WithPort(%q,%d) = %q, %v; want %q", tc.raw, tc.port, got, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		raw  string
+		port int
+	}{
+		{"example.com", 0},
+		{"example.com", 70000},
+		{"https://user@example.com", 22},
+		{"example.com:bad", 22},
+		{"", 22},
+	} {
+		if got, err := WithPort(tc.raw, tc.port); err == nil {
+			t.Errorf("WithPort(%q,%d) unexpectedly succeeded: %q", tc.raw, tc.port, got)
+		}
+	}
+}

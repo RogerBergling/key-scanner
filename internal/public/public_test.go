@@ -30,7 +30,7 @@ func publicConfig() *config.Config {
 		PublicAddr:        "127.0.0.1:0",
 		AdminAddr:         "127.0.0.1:0",
 		TLSPorts:          []int{443},
-		SSHPorts:          []int{22},
+		SSHPorts:          []int{22, 2222},
 		SSHLiveEnabled:    true,
 		ScanTimeout:       5 * time.Second,
 		ScanRatePerHour:   2,
@@ -250,5 +250,21 @@ func TestPublicBlocklist(t *testing.T) {
 	reqs, _, _ := st.ListRequests(t.Context(), store.RequestFilter{Blocked: true})
 	if len(reqs) != 1 || !reqs[0].Blocked {
 		t.Fatalf("blocked request not stored: %+v", reqs)
+	}
+}
+
+func TestSSHHostPortValidation(t *testing.T) {
+	_, st, ts := publicServer(t)
+	res, data := postJSON(t, ts, "/api/ssh/host", map[string]any{"target": "example.com", "port": 70000}, true)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid port status %d: %s", res.StatusCode, data)
+	}
+	res, data = postJSON(t, ts, "/api/ssh/host", map[string]any{"target": "127.0.0.1", "port": 2222}, true)
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("private target status %d: %s", res.StatusCode, data)
+	}
+	scans, _, _ := st.ListScans(t.Context(), store.ScanFilter{Kind: "ssh-host"})
+	if len(scans) != 1 || scans[0].Target != "127.0.0.1:2222" {
+		t.Fatalf("expected port-qualified scan target, got %+v", scans)
 	}
 }

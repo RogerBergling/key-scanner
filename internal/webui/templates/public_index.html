@@ -134,9 +134,17 @@
         <form class="card form-card" id="ssh-host-form" autocomplete="off">
           <p class="card-title">Live host key check</p>
           <p class="sub">The server performs SSH key exchange only. It does not authenticate, run commands, or transfer files.</p>
-          <label for="ssh-host-input">Host or host:port</label>
-          <input id="ssh-host-input" type="text" placeholder="git.example.com or server:2222" spellcheck="false">
-          <p class="hint">Allowed ports: {{range $i, $p := .SSHPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. Only public internet addresses are reachable.</p>
+          <div class="ssh-target-grid">
+            <div>
+              <label for="ssh-host-input">Hostname or IP</label>
+              <input id="ssh-host-input" type="text" placeholder="git.example.com" spellcheck="false">
+            </div>
+            <div>
+              <label for="ssh-host-port">Port</label>
+              <input id="ssh-host-port" type="number" min="1" max="65535" value="{{index .SSHPorts 0}}" inputmode="numeric">
+            </div>
+          </div>
+          <p class="hint">Allowed ports: {{range $i, $p := .SSHPorts}}{{if $i}}, {{end}}{{$p}}{{end}}. Add nonstandard ports to <code>SSH_SCAN_PORTS</code> in <code>.env</code>.</p>
           {{if .SSHLiveEnabled}}
           <div class="form-actions">
             <button class="btn primary" type="submit">Check host keys</button>

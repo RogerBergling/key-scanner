@@ -399,10 +399,20 @@ func (s *Server) apiSSHHost(w http.ResponseWriter, r *http.Request) {
 	state := stateFrom(r)
 	var input struct {
 		Target string `json:"target"`
+		Port   int    `json:"port"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		jsonError(w, http.StatusBadRequest, "invalid JSON request")
 		return
+	}
+	target := strings.TrimSpace(input.Target)
+	if input.Port != 0 {
+		var err error
+		target, err = netguard.WithPort(target, input.Port)
+		if err != nil {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	state.Rec.Kind = "scan"
 	if !s.scanAllowed(w, state) {
@@ -412,14 +422,14 @@ func (s *Server) apiSSHHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.releaseScan()
-	result, err := sshscan.ScanHost(r.Context(), s.sshGuard, strings.TrimSpace(input.Target), s.cfg.ScanTimeout)
+	result, err := sshscan.ScanHost(r.Context(), s.sshGuard, target, s.cfg.ScanTimeout)
 	if err != nil {
 		state.Rec.Error = err.Error()
-		s.saveScan(r, state, "ssh-host", strings.TrimSpace(input.Target), "", 0, "", nil, nil, 0, err.Error())
+		s.saveScan(r, state, "ssh-host", target, "", 0, "", nil, nil, 0, err.Error())
 		jsonError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	s.saveScan(r, state, "ssh-host", result.Target, result.Grade, result.Score, result.Summary, result.Findings, result, time.Duration(result.DurationMS)*time.Millisecond, "")
+	s.saveScan(r, state, "ssh-host", result.Address, result.Grade, result.Score, result.Summary, result.Findings, result, time.Duration(result.DurationMS)*time.Millisecond, "")
 	writeJSON(w, http.StatusOK, result)
 }
 

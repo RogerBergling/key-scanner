@@ -83,7 +83,7 @@ func Load() (*Config, error) {
 		TrustProxy: boolean("TRUST_PROXY", false),
 
 		TLSPorts:             intCSV(env("TLS_SCAN_PORTS", "443,8443")),
-		SSHPorts:             intCSV(env("SSH_SCAN_PORTS", "22")),
+		SSHPorts:             intCSV(env("SSH_SCAN_PORTS", "22,2222")),
 		SSHLiveEnabled:       boolean("SSH_LIVE_ENABLED", true),
 		ScanTimeout:          duration("SCAN_TIMEOUT", 30*time.Second),
 		ScanRatePerHour:      integer("SCAN_RATE_PER_HOUR", 20),
