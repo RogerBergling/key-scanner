@@ -174,6 +174,11 @@ safe to expose through a TLS reverse proxy.
   volume.
 - The admin and public listeners are separate `http.Server` instances with
   timeouts and header limits. Do not merge them.
+- Prefer hardware-backed FIDO2 SSH keys (`ed25519-sk`, or `ecdsa-sk` on older
+  authenticators) for interactive administrative access. Require PIN and touch,
+  enroll at least two keys, and keep an offline recovery key. FIDO2 protects the
+  user private key; it does not make SSH signatures post-quantum or protect a
+  compromised host while the key is inserted and touched.
 - The public API intentionally has no CORS headers. Do not add `*` CORS.
 - Do not enable `CLIENT_CAPTURE_COOKIES` unless you have a documented need and a
   retention/consent policy. Cookies can contain live session tokens.

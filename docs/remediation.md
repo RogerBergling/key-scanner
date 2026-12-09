@@ -105,6 +105,77 @@ classical**: Ed25519, ECDSA, and RSA host keys are not post-quantum, and
 OpenSSH has not shipped ML-DSA host keys. The proof of server identity is a
 separate migration from the session encryption.
 
+### YubiKey / FIDO2 SSH keys
+
+OpenSSH 8.2+ supports FIDO2 security keys as SSH user keys. The private key stays
+on the YubiKey; the private-key file on disk is a handle. Require PIN and touch
+with `verify-required` (OpenSSH 8.4+):
+
+```bash
+# ed25519-sk needs YubiKey 5 firmware 5.2.3+; otherwise use ecdsa-sk.
+ssh-keygen -t ed25519-sk -O verify-required -C "yubikey@laptop" \
+  -f ~/.ssh/id_ed25519_sk
+ssh-copy-id -i ~/.ssh/id_ed25519_sk.pub user@server
+ssh-keygen -lf ~/.ssh/id_ed25519_sk.pub
+```
+
+The public key is an `sk-ssh-ed25519@openssh.com` key. It works in normal
+`authorized_keys` entries. Keep the current session open, then test the new key
+from a second terminal:
+
+```bash
+ssh -i ~/.ssh/id_ed25519_sk user@server
+```
+
+Resident credentials can be recovered on another machine (OpenSSH 8.4+ with `verify-required`; one
+limited FIDO2 slot per key):
+
+```bash
+ssh-keygen -t ed25519-sk -O resident -O verify-required \
+  -O application=ssh:key-scanner -C "yubikey-resident@laptop" \
+  -f ~/.ssh/id_ed25519_sk_rk
+
+# On the new machine, insert the YubiKey:
+mkdir -m 700 ~/yubikey-keys
+cd ~/yubikey-keys
+ssh-keygen -K
+```
+
+Older FIDO2 keys that do not support Ed25519 use `ecdsa-sk`:
+
+```bash
+ssh-keygen -t ecdsa-sk -O verify-required -C "yubikey-ecdsa@laptop" \
+  -f ~/.ssh/id_ecdsa_sk
+```
+
+Server policy:
+
+```text
+# /etc/ssh/sshd_config
+PubkeyAuthentication yes
+PubkeyAcceptedAlgorithms +sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com
+# OpenSSH 8.4+: require user verification for all FIDO keys
+PubkeyAuthOptions verify-required
+```
+
+On older releases the algorithm option is `PubkeyAcceptedKeyTypes`. Validate
+with `sshd -t` and reload. Test from a second session before closing the first.
+
+Operational notes:
+
+- Enroll at least two YubiKeys plus a passphrase-protected offline recovery key.
+  Do not rely on a single hardware token.
+- `verify-required` prompts for the FIDO2 PIN and a touch for each
+  authentication. If the key has no PIN yet, set one first with
+  `ykman fido access change-pin` (or Yubico Authenticator). Git/IDE background
+  operations may prompt repeatedly.
+- On Linux, install `libfido2` and the Yubico udev rules (often shipped by
+  `ykman` or `libu2f-udev`), then reopen the session. `ykman fido credentials
+  list` shows resident credentials.
+- FIDO2 protects the user private key. It does **not** make the SSH signature
+  post-quantum, and it cannot protect a compromised client while the key is
+  inserted and touched.
+
 ### `Invalid user key-scanner` in firewall logs
 
 The live SSH host-key check performs **key exchange only**. It now aborts the

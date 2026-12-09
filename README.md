@@ -58,7 +58,9 @@ Paste mode grades a PEM/DER chain without any outbound connection.
   SHA-256 fingerprint are sent to the private admin audit log; the key material
   itself is not. These browser-reported results are marked **client-reported**
   in the admin and are not a server-side verification.
-- Supports OpenSSH authorized_keys, RFC4716, PKIX PEM, and raw SSH key blobs.
+- Supports OpenSSH authorized_keys, RFC4716, PKIX PEM, raw SSH key blobs, and
+  FIDO2 `sk-ssh-ed25519@openssh.com` / `sk-ecdsa-sha2-nistp256@openssh.com`
+  public keys.
 - Flags DSA, RSA below 2048, RSA below 3072, `ssh-rsa`/SHA-1 guidance, comments
   containing email addresses, and authorized_keys options.
 - **Live host-key check.** The server performs SSH key exchange only and aborts
@@ -240,9 +242,9 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | --- | --- |
 | ![Deep TLS scan](docs/screenshots/public-deep.png) | ![Admin deep scan](docs/screenshots/admin-deep.png) |
 
-| Public SSH host check | Remediation playbook |
+| YubiKey / FIDO2 SSH guide | Public SSH host check |
 | --- | --- |
-| ![SSH host scan](docs/screenshots/public-ssh-host.png) | ![Public remediation playbook](docs/screenshots/public-remediation.png) |
+| ![YubiKey SSH guide](docs/screenshots/public-ssh-yubikey.png) | ![SSH host scan](docs/screenshots/public-ssh-host.png) |
 
 | Private dashboard | Scan detail |
 | --- | --- |
@@ -256,9 +258,9 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | --- | --- |
 | ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) | ![Admin bulk scan actions](docs/screenshots/admin-scans.png) |
 
-| Admin-only internal scan |
-| --- |
-| ![Admin internal scan](docs/screenshots/admin-scan.png) |
+| Remediation playbook | Admin-only internal scan |
+| --- | --- |
+| ![Public remediation playbook](docs/screenshots/public-remediation.png) | ![Admin internal scan](docs/screenshots/admin-scan.png) |
 
 ### Client telemetry (admin only)
 
@@ -632,6 +634,55 @@ chmod 644 ~/.ssh/id_ed25519.pub
   possible.
 - For fleets, use an SSH CA with short-lived user/host certificates instead of
   long-lived authorized_keys entries.
+
+### YubiKey / FIDO2 SSH keys
+
+OpenSSH 8.2+ can use a FIDO2 security key as an SSH key. The private key stays on
+the YubiKey; the file in `~/.ssh` is only a key handle. Prefer `ed25519-sk` with
+PIN and touch:
+
+```bash
+# OpenSSH 8.4+; YubiKey 5 firmware 5.2.3+ for ed25519-sk
+ssh-keygen -t ed25519-sk -O verify-required -C "yubikey@laptop" \
+  -f ~/.ssh/id_ed25519_sk
+ssh-copy-id -i ~/.ssh/id_ed25519_sk.pub user@server
+ssh-keygen -lf ~/.ssh/id_ed25519_sk.pub
+```
+
+For a **resident** credential that can be recovered on another machine
+(OpenSSH 8.4+ with `verify-required`, one limited FIDO2 slot per key):
+
+```bash
+ssh-keygen -t ed25519-sk -O resident -O verify-required \
+  -O application=ssh:key-scanner -C "yubikey-resident@laptop" \
+  -f ~/.ssh/id_ed25519_sk_rk
+
+# On a new machine, insert the YubiKey and recover it:
+mkdir -m 700 ~/yubikey-keys && cd ~/yubikey-keys
+ssh-keygen -K
+```
+
+Older FIDO2 keys that do not support Ed25519 can use `ecdsa-sk`:
+
+```bash
+ssh-keygen -t ecdsa-sk -O verify-required -C "yubikey-ecdsa@laptop" \
+  -f ~/.ssh/id_ecdsa_sk
+```
+
+- Enroll at least **two** YubiKeys plus an offline recovery key. Test from a
+  second session before closing the current one.
+- `verify-required` needs the FIDO2 PIN and a touch for each authentication.
+  If the key has no PIN yet, set one first with `ykman fido access change-pin`
+  (or Yubico Authenticator). Git/IDE operations can prompt repeatedly; that is
+  the security trade-off.
+- Server-side, allow `sk-ssh-ed25519@openssh.com` (or
+  `sk-ecdsa-sha2-nistp256@openssh.com`) in `PubkeyAcceptedAlgorithms`. On
+  OpenSSH 8.4+ you can enforce `PubkeyAuthOptions verify-required`.
+- On Linux, install `libfido2` and the Yubico udev rules (often shipped by
+  `ykman` or `libu2f-udev`), then reopen the session.
+- FIDO2 protects the user key. It does **not** make the SSH signature
+  post-quantum, and it cannot protect a compromised host while the key is
+  inserted and touched.
 
 ### RSA compatibility
 

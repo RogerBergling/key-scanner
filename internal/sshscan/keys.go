@@ -109,6 +109,9 @@ func AnalyzeKey(key ssh.PublicKey, comment string, options []string, format stri
 	case info.Type == ssh.KeyAlgoSKED25519:
 		info.Findings = append(info.Findings, finding("ssh.sk", "Key", "FIDO2/security-key Ed25519 key", "info", "pass",
 			"Hardware-backed key; keep a second registered key for recovery.", ""))
+	case info.Type == ssh.KeyAlgoSKECDSA256:
+		info.Findings = append(info.Findings, finding("ssh.sk", "Key", "FIDO2/security-key ECDSA P-256 key", "info", "pass",
+			"Hardware-backed ECDSA-SK key, typically used on older FIDO2 authenticators. Keep a second registered key for recovery.", ""))
 	case info.Type == ssh.KeyAlgoECDSA256 || info.Type == ssh.KeyAlgoECDSA384 || info.Type == ssh.KeyAlgoECDSA521:
 		info.Findings = append(info.Findings, finding("ssh.ecdsa", "Key", fmt.Sprintf("ECDSA P-%d key", info.Bits), "info", "pass",
 			"Strong and widely supported. Ed25519 is usually the better default on modern systems.", ""))

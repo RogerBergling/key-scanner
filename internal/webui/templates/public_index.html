@@ -122,7 +122,7 @@
       <div class="grid-2">
         <form class="card form-card" id="ssh-key-form" autocomplete="off">
           <p class="card-title">Analyze an SSH public key</p>
-          <p class="sub">Paste an authorized_keys line, RFC4716 key, PKIX PEM public key, or upload a <code>.pub</code> file.</p>
+          <p class="sub">Paste an authorized_keys line, RFC4716 key, PKIX PEM public key, or upload a <code>.pub</code> file. FIDO2 <code>sk-ssh-ed25519</code> and <code>sk-ecdsa</code> public keys are supported.</p>
           <label for="ssh-key-input">Public key</label>
           <textarea id="ssh-key-input" rows="6" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@host" spellcheck="false"></textarea>
           <label class="file-label" for="ssh-key-file">Or upload a public key file</label>
@@ -186,6 +186,21 @@ ssh -Q sig   # list supported signature algorithms</code></pre>
           <p class="fine">RSA 3072+ is the minimum long-term baseline. The weak part is the SHA-1 <code>ssh-rsa</code> signature, disabled by default in OpenSSH 8.8+. Keep both ends on rsa-sha2-256/512.</p>
         </article>
       </div>
+
+      <article class="card guide-inline">
+        <p class="eyebrow">hardware-backed</p>
+        <h3>YubiKey / FIDO2 SSH key</h3>
+        <pre><code># OpenSSH 8.4+; YubiKey 5 firmware 5.2.3+ for ed25519-sk
+ssh-keygen -t ed25519-sk -O verify-required \
+  -C "yubikey@laptop" -f ~/.ssh/id_ed25519_sk
+ssh-copy-id -i ~/.ssh/id_ed25519_sk.pub user@server
+ssh-keygen -lf ~/.ssh/id_ed25519_sk.pub
+
+# Resident key: recover it on a new machine with ssh-keygen -K
+ssh-keygen -t ed25519-sk -O resident -O verify-required \
+  -O application=ssh:key-scanner -f ~/.ssh/id_ed25519_sk_rk</code></pre>
+        <p class="fine">The private key stays on the YubiKey. <code>verify-required</code> asks for the FIDO2 PIN and a touch. Keep at least two keys enrolled plus an offline recovery key, and test from a second session before closing the first. <code>ed25519-sk</code> needs YubiKey firmware 5.2.3+; older FIDO2 keys use <code>ecdsa-sk</code>. FIDO2 protects user authentication, not a compromised host while the key is inserted, and its signatures remain classical (not post-quantum).</p>
+      </article>
     </section>
 
     <section class="panel" id="tab-certs" aria-labelledby="certs-heading">
@@ -533,6 +548,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
           <ul>
             <li><strong>Algorithm:</strong> Ed25519 unless you have a documented compatibility requirement. ECDSA P-256 is acceptable. RSA 3072+ only for legacy systems; DSA is obsolete.</li>
             <li><strong>Passphrase:</strong> always protect interactive private keys. Use <code>ssh-agent</code>; on macOS use Keychain, on GNOME use the keyring.</li>
+            <li><strong>Hardware key:</strong> prefer a FIDO2 YubiKey (<code>ed25519-sk</code> with <code>verify-required</code>) for interactive access. Keep a second enrolled key and an offline recovery key.</li>
             <li><strong>Permissions:</strong> <code>~/.ssh</code> 700, private keys 600, public keys 644. Never commit private keys.</li>
             <li><strong>One key per device/role.</strong> Rotate and revoke old keys. Keep an offline recovery key.</li>
             <li><strong>Authorized keys:</strong> restrict with <code>from=</code>, <code>command=</code>, <code>restrict</code>, and dedicated tunnel users. Review additions; a stolen key is a backdoor.</li>
@@ -546,6 +562,10 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
           <h3>SSH commands worth memorizing</h3>
           <pre><code># Generate the recommended key
 ssh-keygen -t ed25519 -a 100 -C "roger@laptop"
+
+# Hardware-backed YubiKey key (OpenSSH 8.4+; older keys use ecdsa-sk)
+ssh-keygen -t ed25519-sk -O verify-required -C "yubikey@laptop"
+ssh-keygen -lf ~/.ssh/id_ed25519_sk.pub
 
 # Show fingerprints (SHA-256 and legacy MD5)
 ssh-keygen -lf ~/.ssh/id_ed25519.pub
