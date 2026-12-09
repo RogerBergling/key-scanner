@@ -14,6 +14,7 @@ import (
 type Result struct {
 	Target      string          `json:"target"`
 	Address     string          `json:"address"`
+	TestedIP    string          `json:"tested_ip,omitempty"`
 	IPs         []string        `json:"ips"`
 	ScannedAt   time.Time       `json:"scanned_at"`
 	DurationMS  int64           `json:"duration_ms"`

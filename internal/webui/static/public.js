@@ -389,7 +389,7 @@
 
   function renderTLS(data) {
     const frag = document.createDocumentFragment();
-    frag.appendChild(resultTop(data, data.target ? data.target + (data.address ? "  ·  " + data.address : "") : "", data.deep ? "Deep TLS report" : "TLS report"));
+    frag.appendChild(resultTop(data, data.target ? data.target + (data.address ? "  ·  " + data.address : "") + (data.tested_ip ? "  ·  " + data.tested_ip : "") : "", data.deep ? "Deep TLS report" : "TLS report"));
     const cert = data.certificate || {};
     const supported = (data.protocols || []).filter(p => p.supported).map(p => p.version);
     frag.appendChild(statGrid(

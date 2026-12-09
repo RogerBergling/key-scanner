@@ -64,6 +64,7 @@
         <div class="mini"><span>Duration</span><b>{{durationMS .DurationMS}}</b></div>
         <div class="mini"><span>IPs</span><b class="mono break">{{range $i, $ip := .IPs}}{{if $i}}, {{end}}{{$ip}}{{end}}</b></div>
       </div>
+      {{if .TestedIP}}<p class="fine">Tested IP: <span class="mono">{{.TestedIP}}</span> · resolved: <span class="mono">{{range $i, $ip := .IPs}}{{if $i}}, {{end}}{{$ip}}{{end}}</span></p>{{end}}
       {{if .TrustError}}<p class="alert">{{.TrustError}}</p>{{end}}
       {{if .TrustPath}}{{template "certPath" .TrustPath}}{{end}}
       {{template "certChain" .Chain}}

@@ -86,6 +86,9 @@ func LiveWithOptions(ctx context.Context, guard *netguard.Guard, raw string, tim
 	if base == nil {
 		return nil, fmt.Errorf("TLS handshake failed for TLS 1.2 and 1.3: %s", lastProtocolError(result.Protocols))
 	}
+	if baseIP.IsValid() {
+		result.TestedIP = baseIP.String()
+	}
 	result.ALPN = base.NegotiatedProtocol
 
 	// Certificate and chain analysis.

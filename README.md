@@ -996,6 +996,9 @@ private request telemetry that public checkers do not give you.
 - Post-quantum TLS results describe the group negotiated with the scanner
   (Go 1.27), not every browser or client. Post-quantum SSH results are the
   server's advertised KEX list; no session key is derived or captured.
+- Dual-stack endpoints can serve different TLS configurations on IPv4 and IPv6.
+  The scanner pins to the first reachable address and reports it as `tested_ip`;
+  target a specific IP or run from the other address family to compare them.
 - Cipher enumeration uses one connection per TLS 1.2 suite. Some servers rate-limit
   or behave differently under many handshakes.
 - Deep scans add more connections and can trigger rate limits or WAF rules on
