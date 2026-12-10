@@ -17,6 +17,60 @@ visible on the authenticated admin listener, which binds to loopback by default.
 
 ![Public key-scanner page](docs/screenshots/public-home.png)
 
+<img src="docs/key-scanner.svg" alt="key-scanner icon" width="96" height="96">
+
+[![blog.bergling.net](https://img.shields.io/badge/blog-blog.bergling.net-21759b?logo=wordpress&logoColor=white)](https://blog.bergling.net)
+
+## Screenshots
+
+| Public TLS scan | Public SSH key analysis |
+| --- | --- |
+| ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
+
+| Certificate trust path |
+| --- |
+| ![Trust path](docs/screenshots/public-chain.png) |
+
+| Create CSR (client-side) | Generated CSR |
+| --- | --- |
+| ![CSR form](docs/screenshots/public-create-csr.png) | ![CSR result](docs/screenshots/public-create-csr-result.png) |
+
+| Public deep TLS scan | Admin deep scan |
+| --- | --- |
+| ![Deep TLS scan](docs/screenshots/public-deep.png) | ![Admin deep scan](docs/screenshots/admin-deep.png) |
+
+| YubiKey / FIDO2 SSH guide | Public SSH host check |
+| --- | --- |
+| ![YubiKey SSH guide](docs/screenshots/public-ssh-yubikey.png) | ![SSH host scan](docs/screenshots/public-ssh-host.png) |
+
+| Private dashboard | Scan detail |
+| --- | --- |
+| ![Admin dashboard](docs/screenshots/admin-dashboard.png) | ![Scan detail](docs/screenshots/admin-scan-detail.png) |
+
+| Login | Security and passkeys |
+| --- | --- |
+| ![Admin login](docs/screenshots/admin-login.png) | ![Admin security](docs/screenshots/admin-security.png) |
+
+| Domain exclusions | Bulk scan actions |
+| --- | --- |
+| ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) | ![Admin bulk scan actions](docs/screenshots/admin-scans.png) |
+
+| Remediation playbook | Admin-only internal scan |
+| --- | --- |
+| ![Public remediation playbook](docs/screenshots/public-remediation.png) | ![Admin internal scan](docs/screenshots/admin-scan.png) |
+
+### Client telemetry (admin only)
+
+![Admin traffic detail](docs/screenshots/admin-traffic-detail.png)
+
+### Built-in field guide
+
+![Public guides](docs/screenshots/public-guides.png)
+
+Screenshots use a local demo instance, a self-signed test certificate, a
+disposable SSH public key, and Chromium's virtual authenticator. No private keys
+are used.
+
 ## What it does
 
 ### Website TLS (live or pasted)
@@ -236,56 +290,6 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 - Hybrid post-quantum key exchange for TLS (HAProxy + OpenSSL 3.5+) and SSH
   (OpenSSH 9.9+), with explicit signature caveats.
 - Verification commands for both TLS and SSH.
-
-## Screenshots
-
-| Public TLS scan | Public SSH key analysis |
-| --- | --- |
-| ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
-
-| Certificate trust path |
-| --- |
-| ![Trust path](docs/screenshots/public-chain.png) |
-
-| Create CSR (client-side) | Generated CSR |
-| --- | --- |
-| ![CSR form](docs/screenshots/public-create-csr.png) | ![CSR result](docs/screenshots/public-create-csr-result.png) |
-
-| Public deep TLS scan | Admin deep scan |
-| --- | --- |
-| ![Deep TLS scan](docs/screenshots/public-deep.png) | ![Admin deep scan](docs/screenshots/admin-deep.png) |
-
-| YubiKey / FIDO2 SSH guide | Public SSH host check |
-| --- | --- |
-| ![YubiKey SSH guide](docs/screenshots/public-ssh-yubikey.png) | ![SSH host scan](docs/screenshots/public-ssh-host.png) |
-
-| Private dashboard | Scan detail |
-| --- | --- |
-| ![Admin dashboard](docs/screenshots/admin-dashboard.png) | ![Scan detail](docs/screenshots/admin-scan-detail.png) |
-
-| Login | Security and passkeys |
-| --- | --- |
-| ![Admin login](docs/screenshots/admin-login.png) | ![Admin security](docs/screenshots/admin-security.png) |
-
-| Domain exclusions | Bulk scan actions |
-| --- | --- |
-| ![Admin domain exclusions](docs/screenshots/admin-exclusions.png) | ![Admin bulk scan actions](docs/screenshots/admin-scans.png) |
-
-| Remediation playbook | Admin-only internal scan |
-| --- | --- |
-| ![Public remediation playbook](docs/screenshots/public-remediation.png) | ![Admin internal scan](docs/screenshots/admin-scan.png) |
-
-### Client telemetry (admin only)
-
-![Admin traffic detail](docs/screenshots/admin-traffic-detail.png)
-
-### Built-in field guide
-
-![Public guides](docs/screenshots/public-guides.png)
-
-Screenshots use a local demo instance, a self-signed test certificate, a
-disposable SSH public key, and Chromium's virtual authenticator. No private keys
-are used.
 
 ## Quick start
 
@@ -1069,11 +1073,11 @@ private request telemetry that public checkers do not give you.
 
 | SVG | PNG |
 | --- | --- |
-| <img src="internal/webui/static/app-icon.svg" width="96" alt="key-scanner app icon (SVG)"> | <img src="docs/app-icon.png" width="96" alt="key-scanner app icon (PNG)"> |
+| <img src="docs/key-scanner.svg" width="96" alt="key-scanner app icon (SVG)"> | <img src="docs/key-scanner.png" width="96" alt="key-scanner app icon (PNG)"> |
 
-The same icon is served as the app touch icon at
-`/static/app-icon.png`; the embedded source is
-`internal/webui/static/app-icon.svg`.
+The full-resolution 1024px app icon is embedded at
+`internal/webui/static/app-icon.png` and served at `/static/app-icon.png`.
+The vector source is `internal/webui/static/app-icon.svg`.
 
 ## License
 
