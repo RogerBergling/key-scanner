@@ -160,6 +160,8 @@ Paste mode grades a PEM/DER chain without any outbound connection.
   export JSON, generate a printable report, or delete in bulk.
 - **Remediation playbook:** concrete OpenSSH and HAProxy fixes linked from the
   findings, including a full [remediation guide](docs/remediation.md).
+- **Email notifications:** optional SMTP delivery for public scans, including
+  findings and a full `scan.json` attachment. See [Email notifications](#email-notifications).
 - Password login plus optional WebAuthn passkeys. **Multiple RP domains are
   supported**: each hostname can have its own RP ID and origins, and passkeys
   are scoped to the RP ID where they were enrolled.
@@ -213,6 +215,40 @@ loopback targets so you can audit internal services.
 - The public scanner continues to reject every non-public address.
 
 Keep the admin listener on loopback/VPN and treat this as a privileged action.
+
+### Email notifications
+
+Set `EMAIL_ENABLED=true` to email every successful **public** scan. Admin scans
+are not emailed. The message includes target, kind, grade, summary, findings,
+and remediation, with the full result attached as `scan.json` by default.
+
+```dotenv
+EMAIL_ENABLED=true
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_TLS=starttls
+SMTP_USERNAME=key-scanner@example.com
+SMTP_PASSWORD=app-password
+SMTP_FROM=key-scanner@example.com
+SMTP_TO=security@example.com
+EMAIL_INCLUDE_JSON=true
+EMAIL_INCLUDE_CLIENT=false
+EMAIL_ADMIN_BASE_URL=https://admin.example.com
+```
+
+- STARTTLS is the default. `SMTP_TLS=tls` uses implicit TLS (usually port 465).
+  `SMTP_TLS=none` is only for a trusted local relay and is refused when SMTP
+  credentials are set.
+- Sending is asynchronous; a slow relay never delays the scan response. Failures
+  are logged and do not change the scan result.
+- `EMAIL_INCLUDE_CLIENT=true` copies the client IP/tag into the mail. The default
+  is off; the admin still has the full record.
+- `EMAIL_ON_ERROR=true` also emails scans that failed before producing a result.
+- `EMAIL_ADMIN_BASE_URL` adds a link to the private admin scan detail. It must be
+  an `http://` or `https://` URL.
+
+See [`docs/email.md`](docs/email.md) for Gmail, implicit TLS, local relay, and
+Mailpit examples. SMTP credentials are environment secrets and are never logged.
 
 ### OCSP and Let's Encrypt
 
@@ -846,6 +882,17 @@ the annotated set. Important values:
 | `SCAN_RATE_PER_HOUR` | `20` | Per-client-IP live scan limit. |
 | `SCAN_MAX_CONCURRENT` | `4` | Global concurrent live scans. |
 | `PUBLIC_RATE_PER_MINUTE` | `240` | Public page/API requests per client IP per minute. |
+| `EMAIL_ENABLED` | `false` | Email successful public scans. Admin scans are not emailed. |
+| `SMTP_HOST` / `SMTP_PORT` | empty / `587` | SMTP relay. Use port 465 with `SMTP_TLS=tls`. |
+| `SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit), or `none` (local relay, no credentials). |
+| `SMTP_FROM` / `SMTP_TO` | empty | Envelope sender and comma-separated recipients. |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | empty | SMTP auth. Use an app password. |
+| `EMAIL_INCLUDE_JSON` | `true` | Attach the full scan result as `scan.json`. |
+| `EMAIL_INCLUDE_CLIENT` | `false` | Include client IP/tag in the email. |
+| `EMAIL_ON_ERROR` | `false` | Also email failed scans. |
+| `EMAIL_ADMIN_BASE_URL` | empty | Optional private admin URL for a scan link. |
+| `EMAIL_TIMEOUT` | `15s` | SMTP connection/message timeout. |
+
 
 Domain exclusions are not an environment variable. Add and remove them in the
 admin **Domains** page; they are stored in SQLite and applied before DNS.

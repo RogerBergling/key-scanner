@@ -72,3 +72,59 @@ func TestLoadRejectsInvalidCIDR(t *testing.T) {
 		t.Fatalf("expected CIDR error, got %v", err)
 	}
 }
+
+func emailEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("ADMIN_PASSWORD", "correct-horse-battery")
+	t.Setenv("ADMIN_PASSWORD_FILE", "")
+	t.Setenv("ADMIN_ALLOWED_CIDRS", "127.0.0.0/8")
+	t.Setenv("TRUSTED_PROXY_CIDRS", "127.0.0.0/8")
+	t.Setenv("WEBAUTHN_RPIDS", "")
+	t.Setenv("WEBAUTHN_ORIGINS", "")
+}
+
+func TestLoadEmailConfig(t *testing.T) {
+	emailEnv(t)
+	t.Setenv("EMAIL_ENABLED", "true")
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	t.Setenv("SMTP_PORT", "587")
+	t.Setenv("SMTP_FROM", "key-scanner@example.com")
+	t.Setenv("SMTP_TO", "security@example.com,ops@example.com")
+	t.Setenv("SMTP_TLS", "starttls")
+	t.Setenv("EMAIL_INCLUDE_JSON", "true")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.EmailEnabled || cfg.SMTPHost != "smtp.example.com" || len(cfg.SMTPTo) != 2 {
+		t.Fatalf("unexpected email config: %+v", cfg)
+	}
+	if !cfg.EmailIncludeJSON {
+		t.Fatal("EMAIL_INCLUDE_JSON should default to true")
+	}
+}
+
+func TestLoadRejectsEmailWithoutTLSWithCredentials(t *testing.T) {
+	emailEnv(t)
+	t.Setenv("EMAIL_ENABLED", "true")
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	t.Setenv("SMTP_FROM", "key-scanner@example.com")
+	t.Setenv("SMTP_TO", "security@example.com")
+	t.Setenv("SMTP_TLS", "none")
+	t.Setenv("SMTP_USERNAME", "user")
+	t.Setenv("SMTP_PASSWORD", "secret")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_TLS=none") {
+		t.Fatalf("expected insecure SMTP credentials rejection, got %v", err)
+	}
+}
+
+func TestLoadRejectsBadEmailRecipient(t *testing.T) {
+	emailEnv(t)
+	t.Setenv("EMAIL_ENABLED", "true")
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	t.Setenv("SMTP_FROM", "key-scanner@example.com")
+	t.Setenv("SMTP_TO", "not-an-address")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_TO") {
+		t.Fatalf("expected recipient validation error, got %v", err)
+	}
+}

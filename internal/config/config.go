@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"net/netip"
 	"os"
 	"strconv"
@@ -48,6 +49,22 @@ type Config struct {
 	CaptureHeaders bool
 	CaptureCookies bool
 	ClientContext  bool
+
+	EmailEnabled       bool
+	SMTPHost           string
+	SMTPPort           int
+	SMTPUsername       string
+	SMTPPassword       string
+	SMTPFrom           string
+	SMTPTo             []string
+	SMTPTLS            string
+	SMTPHelo           string
+	EmailSubjectPrefix string
+	EmailIncludeJSON   bool
+	EmailIncludeClient bool
+	EmailOnError       bool
+	EmailAdminBaseURL  string
+	EmailTimeout       time.Duration
 
 	RetentionDays     int
 	MaxDBBytes        int64
@@ -95,6 +112,22 @@ func Load() (*Config, error) {
 		CaptureHeaders: boolean("CLIENT_CAPTURE_HEADERS", true),
 		CaptureCookies: boolean("CLIENT_CAPTURE_COOKIES", false),
 		ClientContext:  boolean("CLIENT_CONTEXT_ENABLED", true),
+
+		EmailEnabled:       boolean("EMAIL_ENABLED", false),
+		SMTPHost:           env("SMTP_HOST", ""),
+		SMTPPort:           integer("SMTP_PORT", 587),
+		SMTPUsername:       env("SMTP_USERNAME", ""),
+		SMTPPassword:       env("SMTP_PASSWORD", ""),
+		SMTPFrom:           env("SMTP_FROM", ""),
+		SMTPTo:             csv(env("SMTP_TO", "")),
+		SMTPTLS:            strings.ToLower(env("SMTP_TLS", "starttls")),
+		SMTPHelo:           env("SMTP_HELO", "localhost"),
+		EmailSubjectPrefix: env("EMAIL_SUBJECT_PREFIX", "[key-scanner]"),
+		EmailIncludeJSON:   boolean("EMAIL_INCLUDE_JSON", true),
+		EmailIncludeClient: boolean("EMAIL_INCLUDE_CLIENT", false),
+		EmailOnError:       boolean("EMAIL_ON_ERROR", false),
+		EmailAdminBaseURL:  strings.TrimRight(env("EMAIL_ADMIN_BASE_URL", ""), "/"),
+		EmailTimeout:       duration("EMAIL_TIMEOUT", 15*time.Second),
 
 		RetentionDays:     integer("RETENTION_DAYS", 30),
 		MaxDBBytes:        int64(integer("MAX_DB_MB", 1024)) * 1024 * 1024,
@@ -163,6 +196,39 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("TRUSTED_PROXY_CIDRS: %w", err)
 	}
 
+	if c.EmailEnabled {
+		if strings.TrimSpace(c.SMTPHost) == "" {
+			return nil, fmt.Errorf("SMTP_HOST is required when EMAIL_ENABLED=true")
+		}
+		if c.SMTPPort < 1 || c.SMTPPort > 65535 {
+			return nil, fmt.Errorf("SMTP_PORT must be between 1 and 65535")
+		}
+		switch c.SMTPTLS {
+		case "starttls", "tls", "none":
+		default:
+			return nil, fmt.Errorf("SMTP_TLS must be starttls, tls, or none")
+		}
+		if c.SMTPTLS == "none" && (c.SMTPUsername != "" || c.SMTPPassword != "") {
+			return nil, fmt.Errorf("SMTP_TLS=none cannot be used with SMTP credentials")
+		}
+		if _, err := mail.ParseAddress(strings.TrimSpace(c.SMTPFrom)); err != nil {
+			return nil, fmt.Errorf("SMTP_FROM: %w", err)
+		}
+		if len(c.SMTPTo) == 0 {
+			return nil, fmt.Errorf("SMTP_TO must contain at least one address")
+		}
+		for _, raw := range c.SMTPTo {
+			if _, err := mail.ParseAddress(strings.TrimSpace(raw)); err != nil {
+				return nil, fmt.Errorf("SMTP_TO entry %q: %w", raw, err)
+			}
+		}
+		if c.EmailTimeout <= 0 {
+			return nil, fmt.Errorf("EMAIL_TIMEOUT must be positive")
+		}
+		if c.EmailAdminBaseURL != "" && !strings.HasPrefix(c.EmailAdminBaseURL, "http://") && !strings.HasPrefix(c.EmailAdminBaseURL, "https://") {
+			return nil, fmt.Errorf("EMAIL_ADMIN_BASE_URL must start with http:// or https://")
+		}
+	}
 	if len(c.WebAuthnRPIDs) != 0 || len(c.WebAuthnOrigins) != 0 {
 		if len(c.WebAuthnRPIDs) == 0 || len(c.WebAuthnOrigins) == 0 {
 			return nil, fmt.Errorf("WEBAUTHN_RPIDS and WEBAUTHN_ORIGINS must be set together")

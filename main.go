@@ -122,6 +122,7 @@ func run() error {
 	defer cancel()
 	_ = pubHTTP.Shutdown(shutdownCtx)
 	_ = adminHTTP.Shutdown(shutdownCtx)
+	publicSrv.Close(shutdownCtx)
 	return nil
 }
 

@@ -75,6 +75,14 @@ safe to expose through a TLS reverse proxy.
   aborts immediately after the host key, before user authentication. It does not
   send a username or credentials. A firewall may still log a pre-auth TCP close;
   that is not a login attempt.
+- **Email notifications.** Public scan notifications are asynchronous and
+  disabled by default. SMTP credentials are environment secrets and are never
+  logged. STARTTLS or implicit TLS is required; `SMTP_TLS=none` is refused when
+  credentials are configured. Headers are sanitized against newline injection
+  and HTML is escaped. The email and `scan.json` attachment contain scan
+  findings and may contain certificate/public-key data; treat the mailbox as
+  private operational data. Private key material from the CSR builder is never
+  sent to the server.
 - **Deep scan fetches.** Deep TLS scans fetch the CRL, OCSP (when present), and
   AIA issuing-certificate URLs advertised by the leaf certificate. They use a
   public-only guard even for admin scans, allow only ports 80/443, same-host

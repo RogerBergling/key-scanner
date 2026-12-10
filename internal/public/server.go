@@ -22,6 +22,7 @@ import (
 	"github.com/RogerBergling/key-scanner/internal/clientinfo"
 	"github.com/RogerBergling/key-scanner/internal/config"
 	"github.com/RogerBergling/key-scanner/internal/id"
+	"github.com/RogerBergling/key-scanner/internal/mailer"
 	"github.com/RogerBergling/key-scanner/internal/model"
 	"github.com/RogerBergling/key-scanner/internal/netguard"
 	"github.com/RogerBergling/key-scanner/internal/ratelimit"
@@ -46,6 +47,7 @@ type Server struct {
 	rateLog      *ratelimit.Limiter
 	blockLog     *ratelimit.Limiter
 	scanSem      chan struct{}
+	mailer       *mailer.Mailer
 	tmpl         *template.Template
 	mux          *http.ServeMux
 	version      string
@@ -72,6 +74,26 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 		}
 		return nil
 	}
+	mail, err := mailer.New(mailer.Config{
+		Enabled:       cfg.EmailEnabled,
+		Host:          cfg.SMTPHost,
+		Port:          cfg.SMTPPort,
+		Username:      cfg.SMTPUsername,
+		Password:      cfg.SMTPPassword,
+		From:          cfg.SMTPFrom,
+		To:            cfg.SMTPTo,
+		TLS:           cfg.SMTPTLS,
+		Helo:          cfg.SMTPHelo,
+		SubjectPrefix: cfg.EmailSubjectPrefix,
+		AdminBaseURL:  cfg.EmailAdminBaseURL,
+		IncludeJSON:   cfg.EmailIncludeJSON,
+		IncludeClient: cfg.EmailIncludeClient,
+		OnError:       cfg.EmailOnError,
+		Timeout:       cfg.EmailTimeout,
+	}, log)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		cfg:          cfg,
 		store:        st,
@@ -86,6 +108,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, version string) 
 		rateLog:      ratelimit.New(1, time.Minute),
 		blockLog:     ratelimit.New(1, time.Minute),
 		scanSem:      make(chan struct{}, cfg.ScanMaxConcurrent),
+		mailer:       mail,
 		tmpl:         tmpl,
 		mux:          http.NewServeMux(),
 		version:      version,
@@ -712,6 +735,17 @@ func (s *Server) saveScan(r *http.Request, state *requestState, kind, target, gr
 		return
 	}
 	state.ScanID = sc.ID
+	if s.mailer != nil {
+		s.mailer.Enqueue(*sc, resultJSON, findings)
+	}
+}
+
+// Close drains queued scan notifications. The HTTP listener should be shut
+// down first so no new scans are enqueued.
+func (s *Server) Close(ctx context.Context) {
+	if s.mailer != nil {
+		s.mailer.Close(ctx)
+	}
 }
 
 func decodeJSON(r *http.Request, v any) error {
