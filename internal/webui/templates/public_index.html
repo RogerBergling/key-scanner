@@ -7,8 +7,11 @@
   <meta name="description" content="Scan a website certificate chain, TLS configuration, HTTPS headers, and SSH keys. Learn how to create and convert certificates safely.">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="1024x1024" href="{{asset "app-icon.png"}}">
+  <link rel="apple-touch-icon" href="{{asset "app-icon.png"}}">
   <link rel="stylesheet" href="{{asset "public.css"}}">
   <script src="{{asset "public.js"}}" defer></script>
+  <script src="{{asset "csr.js"}}" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -21,6 +24,7 @@
       <button class="tab active" data-tab="tls" type="button">Website TLS</button>
       <button class="tab" data-tab="ssh" type="button">SSH keys</button>
       <button class="tab" data-tab="certs" type="button">CSR &amp; certs</button>
+      <button class="tab" data-tab="create" type="button">Create CSR</button>
       <button class="tab" data-tab="convert" type="button">Convert</button>
       <button class="tab" data-tab="remediation" type="button">Remediation</button>
       <button class="tab" data-tab="guides" type="button">Guides</button>
@@ -268,6 +272,74 @@ openssl req -in example.csr -noout -verify
 openssl req -in example.csr -noout -text</code></pre>
         <p class="fine">For Ed25519, use <code>openssl genpkey -algorithm ED25519 -out example.key</code>. Never send the private key to a CA or an online checker. CAs only need the CSR and proof of domain control.</p>
       </article>
+    </section>
+
+    <section class="panel" id="tab-create" aria-labelledby="create-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">key + csr builder</p>
+          <h2 id="create-heading">Create a private key and CSR</h2>
+          <p class="sub">The key pair is generated in this browser with WebCrypto. The private key never leaves this device. Only the public CSR is sent if you choose to validate it.</p>
+        </div>
+        <span class="pill">client-side</span>
+      </div>
+
+      <div class="grid-2">
+        <form class="card form-card" id="csr-create-form" autocomplete="off">
+          <p class="card-title">Certificate details</p>
+          <label for="csr-create-cn">Common name (CN) <span class="optional">(optional if SANs are set)</span></label>
+          <input id="csr-create-cn" type="text" placeholder="example.com" spellcheck="false">
+          <label for="csr-create-sans">Subject alternative names</label>
+          <textarea id="csr-create-sans" rows="3" placeholder="example.com, www.example.com, 203.0.113.10" spellcheck="false"></textarea>
+          <p class="hint">Comma- or newline-separated DNS names and IP addresses. Wildcards like <code>*.example.com</code> are allowed.</p>
+
+          <label for="csr-create-key">Key type</label>
+          <select id="csr-create-key">
+            <option value="ecdsa-p256">ECDSA P-256 (recommended)</option>
+            <option value="rsa-2048">RSA 2048</option>
+            <option value="rsa-3072">RSA 3072</option>
+            <option value="rsa-4096">RSA 4096</option>
+            <option value="ed25519">Ed25519 (if supported by this browser)</option>
+          </select>
+
+          <label for="csr-create-o">Organization (O) <span class="optional">(optional)</span></label>
+          <input id="csr-create-o" type="text" placeholder="Example AB" spellcheck="false">
+          <label for="csr-create-ou">Organizational unit (OU) <span class="optional">(optional)</span></label>
+          <input id="csr-create-ou" type="text" placeholder="IT" spellcheck="false">
+          <div class="grid-2">
+            <div>
+              <label for="csr-create-c">Country (C)</label>
+              <input id="csr-create-c" type="text" maxlength="2" placeholder="SE" spellcheck="false">
+            </div>
+            <div>
+              <label for="csr-create-st">State (ST)</label>
+              <input id="csr-create-st" type="text" placeholder="Jönköping" spellcheck="false">
+            </div>
+          </div>
+          <label for="csr-create-l">Locality (L) <span class="optional">(optional)</span></label>
+          <input id="csr-create-l" type="text" placeholder="Jönköping" spellcheck="false">
+
+          <div class="form-actions">
+            <button class="btn primary" type="submit">Generate key + CSR</button>
+            <span class="fine">Nothing is generated on the server.</span>
+          </div>
+        </form>
+
+        <aside class="card checks-card">
+          <p class="eyebrow">security model</p>
+          <ul class="check-list">
+            <li><span>Private key</span> generated locally by WebCrypto. It is never uploaded, logged, or stored by this service.</li>
+            <li><span>Download</span> the key immediately; it exists only in this page's memory. Keep it at mode 600 and off shared machines.</li>
+            <li><span>CSR</span> is public material. You can send it to a CA. Never send the private key.</li>
+            <li><span>Validation</span> the optional server check sends only the CSR. It verifies the signature and requested names.</li>
+            <li><span>Browser</span> WebCrypto requires HTTPS or localhost. Ed25519 availability varies; ECDSA P-256 is the safe default.</li>
+          </ul>
+          <p class="notice">If this device may be compromised or shared, generate the key offline with OpenSSL instead. A browser cannot prove that the device is clean.</p>
+        </aside>
+      </div>
+
+      <div id="csr-create-error" class="alert hidden" role="alert"></div>
+      <div id="csr-create-result" class="result hidden"></div>
     </section>
 
     <section class="panel" id="tab-convert" aria-labelledby="convert-heading">

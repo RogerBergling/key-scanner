@@ -94,6 +94,12 @@
         <div class="mini"><span>Cipher pairs</span><b>{{if .CipherPreference}}{{.CipherPreference.PairsTested}}{{else}}—{{end}}</b></div>
         <div class="mini"><span>Client profiles</span><b>{{len .Clients}} simulated</b></div>
       </div>
+      {{if .Addresses}}
+      <h3 class="subhead">Address matrix</h3>
+      <div class="table-wrap"><table><thead><tr><th>IP</th><th>Family</th><th>TLS 1.3</th><th>TLS 1.2</th><th>Cipher 1.3</th><th>Cipher 1.2</th><th>Weak suites</th><th>No PFS</th><th>Error</th></tr></thead><tbody>
+        {{range .Addresses}}<tr><td class="mono break">{{.IP}}</td><td>{{.Family}}</td><td>{{yesno .TLS13}}</td><td>{{yesno .TLS12}}</td><td class="mono break">{{if .Cipher13}}{{shortCipher .Cipher13}}{{else}}—{{end}}</td><td class="mono break">{{if .Cipher12}}{{shortCipher .Cipher12}}{{else}}—{{end}}</td><td>{{len .WeakCiphers}}</td><td>{{len .NoForward}}</td><td>{{if .Error}}<span class="badge sev-info" title="{{.Error}}">error</span>{{else}}—{{end}}</td></tr>{{end}}
+      </tbody></table></div>
+      {{end}}
       {{if .Groups}}
       <h3 class="subhead">Key-exchange group matrix</h3>
       <div class="table-wrap"><table><thead><tr><th>Group</th><th>Type</th><th>TLS 1.3</th><th>TLS 1.2</th><th>Note</th></tr></thead><tbody>
@@ -116,6 +122,18 @@
       <div class="table-wrap"><table><thead><tr><th>Profile</th><th>Description</th><th>Result</th><th>Version</th><th>Cipher</th><th>Error</th></tr></thead><tbody>
         {{range .Clients}}<tr><td class="mono nowrap">{{.Name}}</td><td class="quiet break">{{.Description}}</td><td>{{if .Supported}}<span class="ok">connect</span>{{else}}<span class="warn">failed</span>{{end}}</td><td>{{if .Version}}{{.Version}}{{else}}—{{end}}</td><td class="mono break">{{if .Cipher}}{{.Cipher}}{{else}}—{{end}}</td><td class="quiet break">{{.Error}}</td></tr>{{end}}
       </tbody></table></div>
+      {{end}}
+      {{with .DNS}}
+      <h3 class="subhead">DNS policy</h3>
+      <p class="fine">DNSSEC: {{if .DNSSEC}}{{.DNSSEC}}{{else}}unknown{{end}} · DS: {{yesno .DS}} · DNSKEY: {{yesno .DNSKEY}} · AD: {{yesno .AD}}</p>
+      {{if .CAA}}<div class="table-wrap"><table><thead><tr><th>CAA flags</th><th>Tag</th><th>Value</th></tr></thead><tbody>{{range .CAA}}<tr><td>{{.Flags}}</td><td class="mono">{{.Tag}}</td><td class="mono break">{{.Value}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="fine">No CAA records observed.</p>{{end}}
+      {{if .TLSA}}<div class="table-wrap"><table><thead><tr><th>TLSA usage</th><th>Selector</th><th>Matching</th><th>Data</th></tr></thead><tbody>{{range .TLSA}}<tr><td>{{.Usage}}</td><td>{{.Selector}}</td><td>{{.MatchingType}}</td><td class="mono break">{{.Data}}</td></tr>{{end}}</tbody></table></div>{{end}}
+      {{if .SSHFP}}<div class="table-wrap"><table><thead><tr><th>SSHFP algorithm</th><th>Type</th><th>Fingerprint</th></tr></thead><tbody>{{range .SSHFP}}<tr><td>{{.Algorithm}}</td><td>{{.Type}}</td><td class="mono break">{{.Fingerprint}}</td></tr>{{end}}</tbody></table></div>{{end}}
+      <p class="fine">DNSSEC is record/AD observation, not full chain validation. TLSA/SSHFP matching is not asserted.</p>
+      {{end}}
+      {{with .AIA}}
+      <h3 class="subhead">AIA intermediate fetch</h3>
+      <p class="fine">{{if .Fetched}}{{.Fetched}} certificate(s) fetched from {{range $i, $u := .URLs}}{{if $i}}, {{end}}{{$u}}{{end}}; chain re-verified.{{else if .Error}}Fetch failed: {{.Error}}{{else}}No missing intermediate was needed.{{end}}</p>
       {{end}}
       {{with .Revocation}}
       <h3 class="subhead">Live revocation</h3>

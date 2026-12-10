@@ -78,6 +78,8 @@ Paste mode grades a PEM/DER chain without any outbound connection.
 
 ### Certificate tools
 
+- **CSR builder:** generate an ECDSA P-256, RSA, or Ed25519 key pair and CSR
+  with WebCrypto in the browser. The private key never leaves the device.
 - **CSR test online:** verify the signature, inspect subject/SAN/key/signature
   algorithm, check that an issued certificate matches the CSR, and check the
   certificate hostname.
@@ -245,6 +247,10 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 | --- |
 | ![Trust path](docs/screenshots/public-chain.png) |
 
+| Create CSR (client-side) | Generated CSR |
+| --- | --- |
+| ![CSR form](docs/screenshots/public-create-csr.png) | ![CSR result](docs/screenshots/public-create-csr-result.png) |
+
 | Public deep TLS scan | Admin deep scan |
 | --- | --- |
 | ![Deep TLS scan](docs/screenshots/public-deep.png) | ![Admin deep scan](docs/screenshots/admin-deep.png) |
@@ -368,24 +374,37 @@ Only scan systems you own or have written permission to test.
 Tick **Deep scan** on the public form or the admin **New scan** page for more
 evidence. It adds:
 
+- An **address matrix** for every resolved IPv4/IPv6 address: TLS 1.3/1.2,
+  negotiated cipher, weak suites, and non-PFS suites. This prevents a modern
+  IPv6 endpoint and a legacy IPv4 endpoint from being mistaken for one score.
+  The grade applies to the `tested_ip` shown in the result.
 - An isolated **key-exchange group matrix** for TLS 1.3 and TLS 1.2, including
   hybrid `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, and
   classical X25519/P-256/P-384/P-521.
 - **ALPN** offers: `h2 + http/1.1`, `http/1.1`, `h2`, and no ALPN.
 - **TLS 1.2 server cipher preference**: each accepted pair is offered in both
-  orders to determine whether the server enforces its own order.
+  orders to determine whether the server enforces its own order. TLS 1.3 server
+  suite preference is not measurable with Go's `crypto/tls`; the negotiated
+  suite is reported instead.
 - **Simulated client profiles**: modern TLS 1.3, modern TLS 1.2, legacy
   TLS 1.2 CBC, RSA-only TLS 1.2, TLS 1.0, and hybrid-PQ-only. These are Go TLS
   profiles, not real browser fingerprints.
+- **AIA intermediate fetch**: if the served chain is incomplete and the leaf
+  advertises an issuing-certificate URL, fetch it through the public-only guard
+  and re-verify the chain.
+- **DNS policy lookups**: CAA, DS, DNSKEY, TLSA (`_PORT._tcp`), and SSHFP. DNSSEC
+  status is reported as DS/DNSKEY presence or resolver `AD`; it is not a full
+  local chain validation. TLSA/SSHFP matching is not asserted.
 - **Live revocation**: fetch the certificate's CRL and, if present, OCSP
   responder. Fetches use a public-only SSRF guard, ports 80/443, same-host
   redirects only, and size/time caps.
 
 It still does **not** test Heartbleed, ROBOT, CCS injection, renegotiation,
-TLS compression, real browser fingerprints, CT-log inclusion, CAA, or DNSSEC.
-Use SSL Labs for that final external audit. Deep scans make roughly 20–60 extra
-probes and usually finish in a few seconds; a slow or filtered target may take
-longer. The public request timeout is raised to 120 seconds for deep mode.
+TLS compression, real browser fingerprints, CT-log inclusion, or DANE/TLSA
+matching. Raw record-level exploit probes are deliberately left to SSL Labs or
+`testssl.sh`. Deep scans make roughly 20–120 extra probes and usually finish in
+a few seconds; a slow or filtered target may take longer. The public request
+timeout is raised to 120 seconds for deep mode.
 
 In the admin scan detail, the **Deep scan** card appears after the certificate,
 TLS-version, and TLS 1.2 cipher cards. A `deep scan · N probes` badge next to the
@@ -419,6 +438,34 @@ and port policy; it does not authenticate.
 Paste the CSR and, optionally, the issued certificate and hostname. The tool
 verifies the CSR signature and whether the certificate public key matches. It
 does not and cannot prove that a CA will issue the certificate.
+
+### CSR builder (client-side)
+
+The **Create CSR** tab generates a key pair and PKCS#10 request with WebCrypto.
+The private key is created in the browser, is never uploaded, logged, or stored
+by the scanner, and is not rendered in the page. Only the public CSR is sent if
+you press **Validate CSR on server**.
+
+Supported keys: ECDSA P-256 (recommended), RSA 2048/3072/4096, and Ed25519 where
+the browser implements it. Requested extensions include SANs, key usage,
+serverAuth EKU, and `CA:FALSE`. A CA may ignore or override requested
+extensions.
+
+- Download the private key immediately and `chmod 600` it.
+- A CSR is public; the private key is not. Never send the private key to a CA or
+  checker.
+- WebCrypto requires HTTPS or localhost.
+- A browser cannot prove the device is uncompromised. For high-value keys, use
+  an offline machine or a hardware token.
+
+Verify a downloaded request locally:
+
+```bash
+openssl req -in request.csr -noout -verify -text
+openssl pkey -in request.key -noout -check
+diff <(openssl req -in request.csr -noout -pubkey) \
+     <(openssl pkey -in request.key -pubout)
+```
 
 ### Converter
 
@@ -976,10 +1023,11 @@ deep mode:
   browser/client fingerprint tests.
 - The deep client matrix uses Go TLS profiles, not browser handshake
   fingerprints.
-- No Certificate Transparency log search (only embedded SCT presence) and no
-  CAA/DNSSEC/SSHFP lookup.
-- No AIA intermediate fetching. Deep revocation fetches the CRL and OCSP URLs
-  advertised by the leaf certificate; it does not fetch missing intermediates.
+- No Certificate Transparency log search (only embedded SCT presence). CAA,
+  DS/DNSKEY, TLSA, and SSHFP records are looked up, but there is no full DNSSEC
+  validation or DANE/TLSA matching.
+- AIA intermediate fetching is best-effort for DER/PEM certificates. It does
+  not parse PKCS#7 AIA responses.
 - No HSTS preload-list lookup; the header is parsed.
 - SSH host-key checks do not compare against a known_hosts trust store.
 
@@ -1002,11 +1050,11 @@ private request telemetry that public checkers do not give you.
 - Cipher enumeration uses one connection per TLS 1.2 suite. Some servers rate-limit
   or behave differently under many handshakes.
 - Deep scans add more connections and can trigger rate limits or WAF rules on
-  heavily protected endpoints. Revocation fetches are public-only, including for
-  admin deep scans, and AIA intermediate fetching is not implemented.
-- Certificate Transparency log searches and AIA intermediate fetching are not
-  performed; embedded SCT presence and stapled OCSP are checked. Deep mode does
-  fetch the CRL and OCSP URLs explicitly advertised by the leaf certificate.
+  heavily protected endpoints. Revocation and AIA fetches are public-only, even
+  for admin deep scans.
+- Certificate Transparency log searches are not performed; embedded SCT
+  presence and stapled OCSP are checked. Deep mode fetches the CRL/OCSP and AIA
+  URLs explicitly advertised by the leaf certificate.
 - The SSH host probe performs key exchange only and aborts after the host key;
   it does not send a username or credentials, enumerate users, run commands, or
   transfer files.
@@ -1016,6 +1064,16 @@ private request telemetry that public checkers do not give you.
 - No automatic redaction of notes/tags you write; treat them as sensitive.
 - The browser fingerprint report is what the browser exposes to this origin.
   It is not a full device fingerprint and can be spoofed.
+
+## Brand assets
+
+| SVG | PNG |
+| --- | --- |
+| <img src="internal/webui/static/app-icon.svg" width="96" alt="key-scanner app icon (SVG)"> | <img src="docs/app-icon.png" width="96" alt="key-scanner app icon (PNG)"> |
+
+The same icon is served as the app touch icon at
+`/static/app-icon.png`; the embedded source is
+`internal/webui/static/app-icon.svg`.
 
 ## License
 

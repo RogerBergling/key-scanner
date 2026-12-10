@@ -313,6 +313,24 @@
     return isNaN(d.getTime()) ? "—" : d.toLocaleString();
   }
 
+  function shortCipher(name) {
+    return String(name || "").replace(/^TLS_/, "").replace(/_WITH_/, "_");
+  }
+
+  function countCell(list) {
+    if (!list || !list.length) return "—";
+    const cell = h("span", null, String(list.length));
+    cell.title = list.join(", ");
+    return cell;
+  }
+
+  function errorCell(err) {
+    if (!err) return "—";
+    const cell = badge("error", "sev-info");
+    cell.title = err;
+    return cell;
+  }
+
   function renderDeep(d) {
     const parts = [];
     const groups = d.groups || [];
@@ -326,6 +344,24 @@
       stat("Cipher order", pref && pref.server_preference ? "server" : pref && pref.pairs_tested ? "client" : "—"),
       stat("Revocation", rev.label, rev.cls)
     ));
+
+    if (d.addresses && d.addresses.length) {
+      parts.push(h("h4", null, "Address matrix"));
+      parts.push(table(
+        ["IP", "Family", "TLS 1.3", "TLS 1.2", "Cipher 1.3", "Cipher 1.2", "Weak suites", "No PFS", "Error"],
+        d.addresses.map(a => [
+          a.ip,
+          a.family,
+          a.tls13 ? "yes" : "no",
+          a.tls12 ? "yes" : "no",
+          a.cipher_tls13 ? shortCipher(a.cipher_tls13) : "—",
+          a.cipher_tls12 ? shortCipher(a.cipher_tls12) : "—",
+          countCell(a.weak_ciphers),
+          countCell(a.no_forward_secrecy),
+          errorCell(a.error),
+        ])
+      ));
+    }
 
     if (groups.length) {
       parts.push(h("h4", null, "Key-exchange group matrix"));
@@ -370,6 +406,36 @@
       ])));
     }
 
+    if (d.dns) {
+      parts.push(h("h4", null, "DNS policy"));
+      parts.push(h("p", "fine", "DNSSEC: " + (d.dns.dnssec || "unknown") + " · DS: " + (d.dns.ds ? "yes" : "no") + " · DNSKEY: " + (d.dns.dnskey ? "yes" : "no") + " · AD: " + (d.dns.authenticated_data ? "yes" : "no")));
+      if (d.dns.caa && d.dns.caa.length) {
+        parts.push(table(["CAA flags", "Tag", "Value"], d.dns.caa.map(r => [r.flags, r.tag, r.value])));
+      } else {
+        parts.push(h("p", "fine", "No CAA records observed."));
+      }
+      if (d.dns.tlsa && d.dns.tlsa.length) {
+        parts.push(h("p", "fine", "TLSA records (DANE matching not implemented):"));
+        parts.push(table(["Usage", "Selector", "Matching", "Data"], d.dns.tlsa.map(r => [r.usage, r.selector, r.matching_type, r.data])));
+      }
+      if (d.dns.sshfp && d.dns.sshfp.length) {
+        parts.push(h("p", "fine", "SSHFP records (compare with SSH host keys separately):"));
+        parts.push(table(["Algorithm", "Type", "Fingerprint"], d.dns.sshfp.map(r => [r.algorithm, r.type, r.fingerprint])));
+      }
+      parts.push(h("p", "fine", "DNSSEC is reported as record presence or resolver AD, not full local chain validation. TLSA/SSHFP matching is not asserted."));
+    }
+
+    if (d.aia) {
+      parts.push(h("h4", null, "AIA intermediate fetch"));
+      if (d.aia.fetched) {
+        parts.push(h("p", null, d.aia.fetched + " certificate(s) fetched from " + (d.aia.urls || []).join(", ") + ". The chain was re-verified."));
+      } else if (d.aia.error) {
+        parts.push(h("p", "fine", "AIA fetch failed: " + d.aia.error));
+      } else {
+        parts.push(h("p", "fine", "No missing intermediate was needed."));
+      }
+    }
+
     if (d.revocation && (d.revocation.ocsp || d.revocation.crl)) {
       parts.push(h("h4", null, "Live revocation"));
       const rows = [];
@@ -383,7 +449,7 @@
     }
 
     parts.push(h("p", "fine",
-      "Deep scan made " + (d.probes || 0) + " probe handshakes/fetches. It is not an SSL Labs simulation: no Heartbleed, ROBOT, CCS-injection, real browser fingerprinting, or CT-log search. Grades remain diagnostic."));
+      "Deep scan made " + (d.probes || 0) + " probe handshakes/fetches. It is not an SSL Labs simulation: no Heartbleed, ROBOT, CCS-injection, renegotiation, real browser fingerprinting, or CT-log search. TLS 1.3 suite preference is not measurable with Go's TLS stack. Grades remain diagnostic."));
     return section("Deep scan", parts);
   }
 
@@ -1332,5 +1398,6 @@
   /* Start                                                              */
   /* ------------------------------------------------------------------ */
 
+  window.keyScannerRenderCSR = renderCSR;
   setTimeout(() => { reportContext(); }, 350);
 })();

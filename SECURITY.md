@@ -66,15 +66,22 @@ safe to expose through a TLS reverse proxy.
   is included in public responses beyond the scan result itself.
 - **Private material.** Private key markers are rejected in the browser, SSH API,
   CSR parser, and converter. PKCS#12 is refused. Do not weaken these checks.
+- **CSR builder.** Key pairs are generated locally with WebCrypto. The private
+  key is never sent to the server or stored; only the public CSR is submitted
+  when the user explicitly validates it. The private key is downloadable only by
+  the user and is not rendered into the DOM. This requires a secure browser
+  context (HTTPS or localhost). A compromised client remains out of scope.
 - **SSH host probe.** The live host-key check performs key exchange only and
   aborts immediately after the host key, before user authentication. It does not
   send a username or credentials. A firewall may still log a pre-auth TCP close;
   that is not a login attempt.
-- **Deep scan fetches.** Deep TLS scans fetch the CRL and, when present, OCSP
-  URLs advertised by the leaf certificate. They use a public-only guard even for
-  admin scans, allow only ports 80/443, same-host redirects, 15-second timeouts,
-  and 1 MB/8 MB response caps. Private, loopback, link-local, and metadata URLs
-  are refused. Missing-intermediate AIA fetching is not implemented.
+- **Deep scan fetches.** Deep TLS scans fetch the CRL, OCSP (when present), and
+  AIA issuing-certificate URLs advertised by the leaf certificate. They use a
+  public-only guard even for admin scans, allow only ports 80/443, same-host
+  redirects, 15-second timeouts, and 1 MB/8 MB response caps. Private, loopback,
+  link-local, and metadata URLs are refused. AIA parsing is DER/PEM only.
+  CAA/DS/DNSKEY/TLSA/SSHFP lookups use the host's configured DNS resolver; they
+  do not perform full DNSSEC validation or DANE matching.
 - **Browser security.** Strict CSP without inline script/style, no third-party
   requests, no application cookies, frame denial, no-referrer, nosniff,
   COOP/CORP, and no-store.

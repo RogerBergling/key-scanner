@@ -53,13 +53,31 @@ type QuantumInfo struct {
 // DeepInfo is the extra evidence gathered by an opt-in deep scan. It is kept
 // separate from the fast result so shallow results remain small and comparable.
 type DeepInfo struct {
+	Addresses        []AddressInfo         `json:"addresses,omitempty"`
 	Groups           []GroupInfo           `json:"groups,omitempty"`
 	CipherPreference *CipherPreferenceInfo `json:"cipher_preference,omitempty"`
 	ALPN             []ALPNInfo            `json:"alpn,omitempty"`
 	Clients          []ClientProfileInfo   `json:"clients,omitempty"`
 	Revocation       *RevocationInfo       `json:"revocation,omitempty"`
+	AIA              *AIAInfo              `json:"aia,omitempty"`
+	DNS              *DNSInfo              `json:"dns,omitempty"`
 	Probes           int                   `json:"probes"`
 	DurationMS       int64                 `json:"duration_ms"`
+}
+
+// AddressInfo compares one resolved address family. A dual-stack endpoint can
+// serve completely different TLS stacks on IPv4 and IPv6.
+type AddressInfo struct {
+	IP          string   `json:"ip"`
+	Family      string   `json:"family"`
+	TLS13       bool     `json:"tls13"`
+	TLS12       bool     `json:"tls12"`
+	Cipher13    string   `json:"cipher_tls13,omitempty"`
+	Cipher12    string   `json:"cipher_tls12,omitempty"`
+	Group13     string   `json:"group_tls13,omitempty"`
+	WeakCiphers []string `json:"weak_ciphers,omitempty"`
+	NoForward   []string `json:"no_forward_secrecy,omitempty"`
+	Error       string   `json:"error,omitempty"`
 }
 
 // GroupInfo is one TLS key-exchange group probed in isolation.
@@ -100,6 +118,13 @@ type ClientProfileInfo struct {
 	Version     string `json:"version,omitempty"`
 	Cipher      string `json:"cipher,omitempty"`
 	Error       string `json:"error,omitempty"`
+}
+
+// AIAInfo records intermediate certificates fetched from the leaf's AIA URL.
+type AIAInfo struct {
+	URLs    []string `json:"urls,omitempty"`
+	Fetched int      `json:"fetched"`
+	Error   string   `json:"error,omitempty"`
 }
 
 // RevocationInfo is the live OCSP/CRL result fetched during a deep scan.

@@ -46,6 +46,9 @@ func deepScan(ctx context.Context, guard *netguard.Guard, target netguard.Target
 	}
 
 	var n int
+	d.Addresses, n = probeAddresses(ctx, guard, target, ip, ciphers)
+	d.Probes += n
+
 	d.Groups, n = probeGroups(ctx, guard, scanTarget)
 	d.Probes += n
 
@@ -61,8 +64,94 @@ func deepScan(ctx context.Context, guard *netguard.Guard, target netguard.Target
 	d.Revocation, n = checkRevocation(ctx, guard, certs)
 	d.Probes += n
 
+	d.DNS = lookupDNS(ctx, target.Host, target.Port)
+	d.Probes += d.DNS.Queries
+
 	d.DurationMS = time.Since(start).Milliseconds()
 	return d
+}
+
+func probeAddresses(ctx context.Context, guard *netguard.Guard, target netguard.Target, baseIP netip.Addr, baseCiphers []CipherInfo) ([]AddressInfo, int) {
+	ips := target.IPs
+	if len(ips) > 4 {
+		ips = ips[:4]
+	}
+	out := make([]AddressInfo, 0, len(ips))
+	probes := 0
+	for _, ip := range ips {
+		info := AddressInfo{IP: ip.String(), Family: "IPv4"}
+		if ip.Is6() {
+			info.Family = "IPv6"
+		}
+		one := target
+		one.IPs = []netip.Addr{ip}
+
+		state13, _, err13 := handshakeAny(ctx, guard, one, tls.VersionTLS13, nil)
+		probes++
+		if err13 == nil && state13 != nil {
+			info.TLS13 = true
+			info.Cipher13 = tls.CipherSuiteName(state13.CipherSuite)
+			if state13.CurveID != 0 {
+				info.Group13 = state13.CurveID.String()
+			}
+		}
+
+		state12, _, err12 := handshakeAny(ctx, guard, one, tls.VersionTLS12, nil)
+		probes++
+		if err12 == nil && state12 != nil {
+			info.TLS12 = true
+			info.Cipher12 = tls.CipherSuiteName(state12.CipherSuite)
+		}
+
+		var ciphers []CipherInfo
+		if ip == baseIP && baseCiphers != nil {
+			ciphers = baseCiphers
+		} else if info.TLS12 {
+			ciphers = enumerateCiphers(ctx, guard, one, ip)
+			probes += len(ciphers)
+		}
+		var weak, noForward []string
+		for _, c := range ciphers {
+			if !c.Supported {
+				continue
+			}
+			if !c.Secure {
+				weak = append(weak, c.Name)
+			}
+			if !c.Forward {
+				noForward = append(noForward, c.Name)
+			}
+		}
+		if len(weak) > 0 {
+			info.WeakCiphers = sortedUnique(weak)
+		}
+		if len(noForward) > 0 {
+			info.NoForward = sortedUnique(noForward)
+		}
+		if !info.TLS13 && !info.TLS12 {
+			switch {
+			case err13 != nil:
+				info.Error = cleanTLSError(err13)
+			case err12 != nil:
+				info.Error = cleanTLSError(err12)
+			}
+		}
+		out = append(out, info)
+	}
+	return out, probes
+}
+
+func sortedUnique(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, value := range in {
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 type groupProbe struct {
@@ -472,6 +561,56 @@ func tlsVersionName(v uint16) string {
 	}
 }
 
+func fetchAIA(ctx context.Context, guard *netguard.Guard, leaf *x509.Certificate) ([]*x509.Certificate, *AIAInfo) {
+	info := &AIAInfo{URLs: append([]string(nil), leaf.IssuingCertificateURL...)}
+	if len(info.URLs) == 0 {
+		return nil, info
+	}
+	aiaGuard := netguard.New([]int{80, 443}, 12*time.Second)
+	aiaGuard.Resolver = guard.Resolver
+	aiaGuard.CheckHost = guard.CheckHost
+	var fetched []*x509.Certificate
+	var lastErr error
+	for _, raw := range info.URLs {
+		if len(fetched) >= 3 {
+			break
+		}
+		body, _, err := fetchURL(ctx, aiaGuard, raw, http.MethodGet, map[string]string{
+			"Accept": "application/pkix-cert, application/x-x509-ca-cert, application/octet-stream",
+		}, nil, 1<<20)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		certs, err := parseCertificateBytes(body)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		fetched = append(fetched, certs...)
+	}
+	info.Fetched = len(fetched)
+	if len(fetched) == 0 && lastErr != nil {
+		info.Error = lastErr.Error()
+	}
+	return fetched, info
+}
+
+func parseCertificateBytes(body []byte) ([]*x509.Certificate, error) {
+	if cert, err := x509.ParseCertificate(body); err == nil {
+		return []*x509.Certificate{cert}, nil
+	}
+	if block, _ := pem.Decode(body); block != nil {
+		if cert, err := x509.ParseCertificate(block.Bytes); err == nil {
+			return []*x509.Certificate{cert}, nil
+		}
+	}
+	if certs, err := x509.ParseCertificates(body); err == nil && len(certs) > 0 {
+		return certs, nil
+	}
+	return nil, errors.New("AIA response is not a certificate")
+}
+
 func checkRevocation(ctx context.Context, guard *netguard.Guard, certs []*x509.Certificate) (*RevocationInfo, int) {
 	if len(certs) == 0 {
 		return nil, 0
@@ -710,6 +849,39 @@ func deepFindings(d *DeepInfo) []model.Finding {
 			pqGroups = append(pqGroups, g.Name)
 		}
 	}
+	if len(d.Addresses) > 0 {
+		var reachable []AddressInfo
+		var unreachable []string
+		for _, a := range d.Addresses {
+			if a.TLS13 || a.TLS12 {
+				reachable = append(reachable, a)
+			} else if a.Error != "" {
+				unreachable = append(unreachable, a.IP+" ("+a.Family+"): "+a.Error)
+			}
+		}
+		if len(unreachable) > 0 {
+			out = append(out, finding("deep.addresses_unreachable", "Deep", "An address family could not be tested", "info", "info",
+				"Not reachable from the scanner: "+strings.Join(unreachable, "; ")+". This is a scanner network limitation, not a finding against the target.", ""))
+		}
+		if len(reachable) == 1 && len(unreachable) == 0 {
+			out = append(out, finding("deep.addresses", "Deep", "Single address family tested", "info", "pass",
+				"Only one resolved address was available. The result applies to "+reachable[0].IP+".", ""))
+		}
+		if len(reachable) > 1 {
+			signatures := map[string]bool{}
+			for _, a := range reachable {
+				signatures[fmt.Sprintf("%t|%t|%s|%s|%s|%s", a.TLS13, a.TLS12, a.Cipher13, a.Cipher12, strings.Join(a.WeakCiphers, ","), strings.Join(a.NoForward, ","))] = true
+			}
+			if len(signatures) > 1 {
+				out = append(out, finding("deep.address_split", "Deep", "IPv4 and IPv6 serve different TLS configurations", "medium", "warn",
+					"The reachable resolved addresses do not offer the same protocol/cipher set. The grade applies to the tested IP; compare the address matrix before treating one address as representative of the hostname.",
+					"Align both address families to the same TLS policy, or remove the legacy address from DNS."))
+			} else {
+				out = append(out, finding("deep.addresses", "Deep", "Resolved addresses share the same TLS configuration", "info", "pass",
+					fmt.Sprintf("%d reachable addresses were compared.", len(reachable)), ""))
+			}
+		}
+	}
 	if len(supportedGroups) > 0 {
 		out = append(out, finding("deep.groups", "Deep", "TLS group matrix completed", "info", "pass",
 			fmt.Sprintf("%d of %d groups accepted: %s.", len(supportedGroups), len(d.Groups), strings.Join(supportedGroups, ", ")), ""))
@@ -757,6 +929,54 @@ func deepFindings(d *DeepInfo) []model.Finding {
 	} else if modernOK > 0 {
 		out = append(out, finding("deep.clients", "Deep", "Modern client profiles negotiated successfully", "info", "pass",
 			fmt.Sprintf("%d modern profile(s) connected.", modernOK), ""))
+	}
+	if d.DNS != nil {
+		if len(d.DNS.CAA) > 0 {
+			var caa []string
+			for _, r := range d.DNS.CAA {
+				caa = append(caa, fmt.Sprintf("%s %q (flags %d)", r.Tag, r.Value, r.Flags))
+			}
+			out = append(out, finding("deep.dns_caa", "DNS", "CAA records restrict certificate issuance", "info", "pass",
+				strings.Join(caa, "; "), ""))
+		} else {
+			out = append(out, finding("deep.dns_caa", "DNS", "No CAA records observed", "info", "info",
+				"Any public CA may issue for this name unless CAA is configured.", "Add CAA records for the CAs you actually use if you want issuance control."))
+		}
+		if d.DNS.DS || d.DNS.DNSKEY || d.DNS.AD {
+			out = append(out, finding("deep.dns_dnssec", "DNS", "DNSSEC records observed", "info", "pass",
+				d.DNS.DNSSEC+". This is record/AD observation, not a full local chain validation.", ""))
+		} else {
+			out = append(out, finding("deep.dns_dnssec", "DNS", "No DNSSEC DS records observed", "info", "info",
+				"DNSSEC is not deployed for this name. TLSA/SSHFP records are not trustworthy without DNSSEC.", ""))
+		}
+		if len(d.DNS.TLSA) > 0 {
+			if strings.Contains(d.DNS.DNSSEC, "validated") || (d.DNS.DS && d.DNS.DNSKEY) {
+				out = append(out, finding("deep.dns_tlsa", "DNS", "TLSA records are present", "info", "pass",
+					fmt.Sprintf("%d TLSA record(s) found. DANE matching is not implemented by this scanner.", len(d.DNS.TLSA)), ""))
+			} else {
+				out = append(out, finding("deep.dns_tlsa", "DNS", "TLSA records exist without observed DNSSEC", "low", "warn",
+					"DANE requires DNSSEC validation. These TLSA records cannot be trusted until the zone is signed.", "Publish DS/DNSKEY records and validate the DNSSEC chain."))
+			}
+		}
+		if len(d.DNS.SSHFP) > 0 {
+			if strings.Contains(d.DNS.DNSSEC, "validated") || (d.DNS.DS && d.DNS.DNSKEY) {
+				out = append(out, finding("deep.dns_sshfp", "DNS", "SSHFP records are present", "info", "pass",
+					fmt.Sprintf("%d SSHFP record(s) found. Compare them with the SSH host keys separately.", len(d.DNS.SSHFP)), ""))
+			} else {
+				out = append(out, finding("deep.dns_sshfp", "DNS", "SSHFP records exist without observed DNSSEC", "low", "warn",
+					"SSHFP relies on DNSSEC for trust. Without a signed zone these records are only a hint.", "Publish DS/DNSKEY records and validate the DNSSEC chain."))
+			}
+		}
+	}
+	if d.AIA != nil {
+		switch {
+		case d.AIA.Fetched > 0:
+			out = append(out, finding("deep.aia", "Deep", "Intermediate certificate fetched from AIA", "info", "pass",
+				fmt.Sprintf("%d certificate(s) fetched from %s. The chain was re-verified with the fetched intermediate.", d.AIA.Fetched, strings.Join(d.AIA.URLs, ", ")), ""))
+		case d.AIA.Error != "":
+			out = append(out, finding("deep.aia", "Deep", "AIA intermediate fetch failed", "info", "info",
+				d.AIA.Error, "If the chain is incomplete, serve the intermediate from your TLS terminator."))
+		}
 	}
 	if d.Revocation != nil {
 		revoked := false

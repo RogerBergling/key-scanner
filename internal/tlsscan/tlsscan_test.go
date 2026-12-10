@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/RogerBergling/key-scanner/internal/model"
+	"github.com/miekg/dns"
 )
 
 func makeCert(t *testing.T, key any, isCA bool, notBefore, notAfter time.Time, dns ...string) *x509.Certificate {
@@ -358,5 +359,45 @@ func TestSelfSignedRootIsNotALeafFinding(t *testing.T) {
 	}
 	if path[len(path)-1].Source != "leaf" {
 		t.Fatalf("trust path must end at the leaf: %+v", path[len(path)-1])
+	}
+}
+
+func TestParseCertificateBytes(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := makeCert(t, key, false, time.Now().Add(-time.Hour), time.Now().Add(time.Hour), "aia.example")
+	if got, err := parseCertificateBytes(cert.Raw); err != nil || len(got) != 1 {
+		t.Fatalf("DER parse failed: %v %d", err, len(got))
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	if got, err := parseCertificateBytes(pemBytes); err != nil || len(got) != 1 {
+		t.Fatalf("PEM parse failed: %v %d", err, len(got))
+	}
+	if _, err := parseCertificateBytes([]byte("not a certificate")); err == nil {
+		t.Fatal("expected invalid AIA body to fail")
+	}
+}
+
+func TestLookupAtOrParentClimbsAndFilters(t *testing.T) {
+	query := func(name string, qtype uint16) (*dns.Msg, error) {
+		msg := new(dns.Msg)
+		switch name {
+		case "www.example.com":
+			rr, _ := dns.NewRR("www.example.com. 60 IN CNAME example.com.")
+			msg.Answer = []dns.RR{rr}
+		case "example.com":
+			rr, _ := dns.NewRR(`example.com. 60 IN CAA 0 issue "letsencrypt.org"`)
+			msg.Answer = []dns.RR{rr}
+		}
+		return msg, nil
+	}
+	owner, rrs := lookupAtOrParent(query, "www.example.com", dns.TypeCAA)
+	if owner != "example.com" || len(rrs) != 1 {
+		t.Fatalf("got owner=%q records=%d", owner, len(rrs))
+	}
+	if _, ok := rrs[0].(*dns.CAA); !ok {
+		t.Fatalf("expected CAA record, got %T", rrs[0])
 	}
 }

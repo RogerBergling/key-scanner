@@ -91,8 +91,19 @@ func LiveWithOptions(ctx context.Context, guard *netguard.Guard, raw string, tim
 	}
 	result.ALPN = base.NegotiatedProtocol
 
-	// Certificate and chain analysis.
+	// Certificate and chain analysis. Deep scans may fetch a missing
+	// intermediate from the leaf's AIA URL and re-verify the chain.
+	var aia *AIAInfo
 	report := AnalyzeCertificates(base.PeerCertificates, target.Host)
+	if opts.Deep && !report.Trusted && len(base.PeerCertificates) > 0 && len(base.PeerCertificates[0].IssuingCertificateURL) > 0 {
+		fetched, info := fetchAIA(scanCtx, guard, base.PeerCertificates[0])
+		aia = info
+		if len(fetched) > 0 {
+			certs := append([]*x509.Certificate{}, base.PeerCertificates...)
+			certs = append(certs, fetched...)
+			report = AnalyzeCertificates(certs, target.Host)
+		}
+	}
 	result.Certificate = report.Leaf
 	result.Chain = report.Chain
 	result.TrustPath = report.TrustPath
@@ -144,6 +155,7 @@ func LiveWithOptions(ctx context.Context, guard *netguard.Guard, raw string, tim
 	// preference, simulated client profiles, and live revocation data.
 	if opts.Deep {
 		result.Deep = deepScan(scanCtx, guard, target, baseIP, base, result.Ciphers, base.PeerCertificates)
+		result.Deep.AIA = aia
 		result.Findings = append(result.Findings, deepFindings(result.Deep)...)
 	}
 

@@ -73,10 +73,13 @@
     <table>
       <tbody>
         <tr><td>Probes</td><td>{{.Probes}} handshakes/fetches in {{durationMS .DurationMS}}</td></tr>
+        {{with .DNS}}<tr><td>DNS policy</td><td>DNSSEC: {{.DNSSEC}} · DS: {{yesno .DS}} · DNSKEY: {{yesno .DNSKEY}} · AD: {{yesno .AD}} · CAA: {{len .CAA}} · TLSA: {{len .TLSA}} · SSHFP: {{len .SSHFP}}</td></tr>{{end}}
+        {{if .Addresses}}<tr><td>Address matrix</td><td>{{range $i, $a := .Addresses}}{{if $i}} · {{end}}{{$a.IP}} ({{$a.Family}}): TLS 1.3={{yesno $a.TLS13}}, TLS 1.2={{yesno $a.TLS12}}{{if $a.Error}} · {{$a.Error}}{{end}}{{end}}</td></tr>{{end}}
         <tr><td>Groups accepted</td><td>{{$first := true}}{{range .Groups}}{{if or .TLS13 .TLS12}}{{if not $first}}, {{end}}{{$first = false}}{{.Name}}{{end}}{{end}}</td></tr>
         <tr><td>PQ groups</td><td>{{$firstpq := true}}{{range .Groups}}{{if and .PostQuantum (or .TLS13 .TLS12)}}{{if not $firstpq}}, {{end}}{{$firstpq = false}}{{.Name}}{{end}}{{end}}</td></tr>
         {{with .CipherPreference}}<tr><td>TLS 1.2 cipher order</td><td>{{if .ServerPreference}}server-enforced{{else}}client-order{{end}} across {{.PairsTested}} pairs{{if .Order}}: {{range $i, $c := .Order}}{{if $i}} → {{end}}{{$c}}{{end}}{{end}}</td></tr>{{end}}
         <tr><td>Client profiles</td><td>{{range $i, $c := .Clients}}{{if $i}}, {{end}}{{$c.Name}}={{if $c.Supported}}connect{{else}}failed{{end}}{{end}}</td></tr>
+        {{with .AIA}}<tr><td>AIA intermediate</td><td>{{if .Fetched}}{{.Fetched}} fetched from {{range $i, $u := .URLs}}{{if $i}}, {{end}}{{$u}}{{end}}{{else if .Error}}{{.Error}}{{else}}not needed{{end}}</td></tr>{{end}}
         {{with .Revocation}}{{with .OCSP}}<tr><td>OCSP</td><td>{{.Status}} · {{.URL}}{{if .Error}} · {{.Error}}{{end}}</td></tr>{{end}}{{with .CRL}}<tr><td>CRL</td><td>{{.Status}} · {{.URL}}{{if .Error}} · {{.Error}}{{end}}</td></tr>{{end}}{{if .Error}}<tr><td>Revocation</td><td>{{.Error}}</td></tr>{{end}}{{end}}
       </tbody>
     </table>

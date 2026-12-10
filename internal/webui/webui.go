@@ -64,6 +64,10 @@ var Funcs = template.FuncMap{
 		}
 		return t.UTC().Format("01-02 15:04")
 	},
+	"shortCipher": func(name string) string {
+		name = strings.TrimPrefix(name, "TLS_")
+		return strings.Replace(name, "_WITH_", "_", 1)
+	},
 	"cn": func(dn string) string {
 		for _, part := range strings.Split(dn, ",") {
 			part = strings.TrimSpace(part)
