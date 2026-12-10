@@ -15,13 +15,13 @@ visible on the authenticated admin listener, which binds to loopback by default.
 [![ci](https://github.com/RogerBergling/key-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/RogerBergling/key-scanner/actions/workflows/ci.yml)
 [![container](https://github.com/RogerBergling/key-scanner/actions/workflows/container.yml/badge.svg)](https://github.com/RogerBergling/key-scanner/actions/workflows/container.yml)
 
-![Public key-scanner page](docs/screenshots/public-home.png)
-
 <img src="docs/key-scanner.svg" alt="key-scanner icon" width="96" height="96">
 
 [![blog.bergling.net](https://img.shields.io/badge/blog-blog.bergling.net-21759b?logo=wordpress&logoColor=white)](https://blog.bergling.net)
 
 ## Screenshots
+
+![Public key-scanner page](docs/screenshots/public-home.png)
 
 | Public TLS scan | Public SSH key analysis |
 | --- | --- |
