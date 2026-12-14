@@ -107,6 +107,7 @@ func LiveWithOptions(ctx context.Context, guard *netguard.Guard, raw string, tim
 	result.Certificate = report.Leaf
 	result.Chain = report.Chain
 	result.TrustPath = report.TrustPath
+	result.ChainView = report.ChainView
 	result.Trusted = report.Trusted
 	result.TrustError = report.TrustError
 	result.VerifiedBy = report.VerifiedBy

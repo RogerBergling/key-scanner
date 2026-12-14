@@ -356,3 +356,38 @@ td code { word-break: break-all; }
 .chain-role { color: var(--mint); font-family: var(--mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
 .chain-subject { margin-top: 4px; font-size: 13px; font-weight: 560; overflow-wrap: anywhere; }
 .chain-arrow { text-align: center; color: var(--faint); font-size: 15px; line-height: 1.5; }
+
+/* Visual certificate chain */
+.chain-view { margin: 12px 0 4px; }
+.chain-banner { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; font-size: 12px; }
+.chain-banner.ok { color: var(--mint); border-color: rgba(143,255,207,.28); background: rgba(143,255,207,.05); }
+.chain-banner.bad { color: var(--red); border-color: rgba(255,133,144,.3); background: rgba(255,133,144,.05); }
+.chain-status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.chain-flow { display: flex; align-items: stretch; overflow-x: auto; padding: 14px 2px 8px; }
+.chain-node { flex: 0 0 220px; min-width: 220px; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; background: rgba(3,12,9,.35); }
+.chain-node.missing { border: 2px dashed var(--red); background: rgba(255,133,144,.05); }
+.chain-node.self-signed { border-color: rgba(143,255,207,.25); }
+.chain-node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.chain-node .chain-role { color: var(--mint); font-family: var(--mono); font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase; }
+.chain-node.missing .chain-role { color: var(--red); }
+.chain-node .chain-subject { margin-top: 6px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.chain-link { flex: 0 0 86px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--faint); }
+.chain-line { width: 100%; height: 2px; background: var(--mint); position: relative; }
+.chain-line::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 7px solid var(--mint); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.chain-link.broken .chain-line,
+.chain-link.invalid-signature .chain-line,
+.chain-link.untrusted-root .chain-line,
+.chain-link.expired .chain-line,
+.chain-link.not-yet-valid .chain-line { background: none; border-top: 2px dashed var(--red); }
+.chain-link.broken .chain-line::after,
+.chain-link.invalid-signature .chain-line::after,
+.chain-link.untrusted-root .chain-line::after,
+.chain-link.expired .chain-line::after,
+.chain-link.not-yet-valid .chain-line::after { border-left-color: var(--red); }
+.chain-link-label { color: var(--faint); font-family: var(--mono); font-size: 8px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.chain-link.valid .chain-link-label { color: var(--mint); }
+.chain-link.broken .chain-link-label,
+.chain-link.invalid-signature .chain-link-label,
+.chain-link.untrusted-root .chain-link-label,
+.chain-link.expired .chain-link-label,
+.chain-link.not-yet-valid .chain-link-label { color: var(--red); }

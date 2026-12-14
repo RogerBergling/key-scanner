@@ -66,7 +66,7 @@
       </div>
       {{if .TestedIP}}<p class="fine">Tested IP: <span class="mono">{{.TestedIP}}</span> · resolved: <span class="mono">{{range $i, $ip := .IPs}}{{if $i}}, {{end}}{{$ip}}{{end}}</span></p>{{end}}
       {{if .TrustError}}<p class="alert">{{.TrustError}}</p>{{end}}
-      {{if .TrustPath}}{{template "certPath" .TrustPath}}{{end}}
+      {{if .ChainView}}{{template "chainView" .ChainView}}{{else if .TrustPath}}{{template "certPath" .TrustPath}}{{end}}
       {{template "certChain" .Chain}}
     </section>
 
@@ -177,7 +177,7 @@
     <section class="card">
       <div class="card-head"><div><p class="eyebrow">offline chain</p><h2>Certificate analysis</h2></div><span class="quiet">{{yesno .Trusted}} trusted</span></div>
       {{if .TrustError}}<p class="alert">{{.TrustError}}</p>{{end}}
-      {{if .TrustPath}}{{template "certPath" .TrustPath}}{{end}}
+      {{if .ChainView}}{{template "chainView" .ChainView}}{{else if .TrustPath}}{{template "certPath" .TrustPath}}{{end}}
       {{template "certChain" .Chain}}
     </section>
     {{end}}

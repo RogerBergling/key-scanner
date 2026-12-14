@@ -223,6 +223,7 @@ func AnalyzeCertificates(certs []*x509.Certificate, host string) CertReport {
 	if report.Trusted && len(chains) > 0 {
 		report.TrustPath = verifiedTrustPath(chains[0])
 	}
+	report.ChainView = buildChainView(certs, chains, report.Trusted, report.TrustError)
 	report.Grade, report.Score, report.Summary = Grade(report.Findings, report.Trusted, hostnameOK)
 	return report
 }
@@ -245,6 +246,141 @@ func verifiedTrustPath(chain []*x509.Certificate) []CertInfo {
 		out = append(out, *info)
 	}
 	return out
+}
+
+// buildChainView creates a visual trust graph. A trusted chain uses Go's
+// verified path. An untrusted chain is walked from the served leaf by issuer
+// name, inserting a missing-issuer node when the next certificate is absent.
+func buildChainView(certs []*x509.Certificate, verified [][]*x509.Certificate, trusted bool, trustErr string) *ChainView {
+	view := &ChainView{Trusted: trusted, Error: trustErr}
+	if len(certs) == 0 {
+		return view
+	}
+	if trusted && len(verified) > 0 && len(verified[0]) > 0 {
+		chain := verified[0]
+		for i := len(chain) - 1; i >= 0; i-- {
+			source := "intermediate"
+			switch {
+			case i == 0:
+				source = "leaf"
+			case i == len(chain)-1:
+				source = "root"
+			}
+			info := certInfo(chain[i], len(view.Nodes), source)
+			info.InVerifiedPath = true
+			view.Nodes = append(view.Nodes, *info)
+		}
+		for i := 0; i+1 < len(view.Nodes); i++ {
+			view.Links = append(view.Links, applyChainTime(ChainLink{
+				From: i, To: i + 1, Status: "valid",
+			}, view.Nodes[i], view.Nodes[i+1]))
+		}
+		return view
+	}
+
+	type step struct {
+		cert    *x509.Certificate
+		missing bool
+		subject string
+		edge    ChainLink
+	}
+	steps := []step{{cert: certs[0]}}
+	used := map[*x509.Certificate]bool{certs[0]: true}
+	for len(steps) <= len(certs) {
+		child := steps[len(steps)-1].cert
+		if child == nil {
+			break
+		}
+		if child.CheckSignatureFrom(child) == nil {
+			break
+		}
+		var parent *x509.Certificate
+		for _, candidate := range certs[1:] {
+			if used[candidate] {
+				continue
+			}
+			if candidate.Subject.String() == child.Issuer.String() {
+				parent = candidate
+				break
+			}
+		}
+		if parent == nil {
+			steps = append(steps, step{
+				missing: true,
+				subject: child.Issuer.String(),
+				edge: ChainLink{
+					Status: "broken",
+					Detail: "Issuer certificate not served: " + child.Issuer.String(),
+				},
+			})
+			break
+		}
+		used[parent] = true
+		edge := ChainLink{Status: "valid"}
+		if err := child.CheckSignatureFrom(parent); err != nil {
+			edge.Status = "invalid-signature"
+			edge.Detail = err.Error()
+		}
+		steps = append(steps, step{cert: parent, edge: edge})
+		if edge.Status == "invalid-signature" {
+			break
+		}
+	}
+
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.missing {
+			view.Nodes = append(view.Nodes, CertInfo{
+				Source:  "missing",
+				Subject: s.subject,
+				IsCA:    true,
+				Missing: true,
+			})
+			continue
+		}
+		source := "intermediate"
+		switch {
+		case i == 0:
+			source = "leaf"
+		case s.cert.CheckSignatureFrom(s.cert) == nil:
+			source = "root"
+		}
+		info := certInfo(s.cert, len(view.Nodes), source)
+		view.Nodes = append(view.Nodes, *info)
+	}
+	for i := 0; i+1 < len(view.Nodes); i++ {
+		stepIndex := len(steps) - 1 - i
+		if stepIndex < 0 || stepIndex >= len(steps) {
+			continue
+		}
+		link := steps[stepIndex].edge
+		link.From = i
+		link.To = i + 1
+		link = applyChainTime(link, view.Nodes[i], view.Nodes[i+1])
+		view.Links = append(view.Links, link)
+	}
+	if !trusted && len(view.Nodes) > 1 && view.Nodes[0].SelfSigned && len(view.Links) > 0 && view.Links[0].Status == "valid" {
+		view.Links[0].Status = "untrusted-root"
+		view.Links[0].Detail = "Root is not in the system trust store."
+	}
+	return view
+}
+
+func applyChainTime(link ChainLink, parent, child CertInfo) ChainLink {
+	if link.Status == "broken" || link.Status == "invalid-signature" || parent.Missing || child.Missing {
+		return link
+	}
+	now := time.Now()
+	if now.After(parent.NotAfter) || now.After(child.NotAfter) {
+		link.Status = "expired"
+		link.Detail = "A certificate on this link is expired."
+		return link
+	}
+	if now.Before(parent.NotBefore) || now.Before(child.NotBefore) {
+		link.Status = "not-yet-valid"
+		link.Detail = "A certificate on this link is not valid yet."
+	}
+	return link
 }
 
 func leafFindings(leaf *x509.Certificate, info *CertInfo, trusted bool) []model.Finding {

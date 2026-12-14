@@ -401,3 +401,107 @@ func TestLookupAtOrParentClimbsAndFilters(t *testing.T) {
 		t.Fatalf("expected CAA record, got %T", rrs[0])
 	}
 }
+
+func makeCertChain(t *testing.T) (leaf, intermediate, root *x509.Certificate) {
+	t.Helper()
+	newKey := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	rootKey := newKey()
+	rootTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(10), Subject: pkix.Name{CommonName: "Test Root"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interKey := newKey()
+	interTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(11), Subject: pkix.Name{CommonName: "Test Intermediate"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	interDER, err := x509.CreateCertificate(rand.Reader, interTmpl, root, &interKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediate, err = x509.ParseCertificate(interDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey := newKey()
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(12), Subject: pkix.Name{CommonName: "test.example"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		DNSNames: []string{"test.example"}, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, intermediate, &leafKey.PublicKey, interKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err = x509.ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leaf, intermediate, root
+}
+
+func TestChainViewTrustedAndUntrusted(t *testing.T) {
+	leaf, intermediate, root := makeCertChain(t)
+	view := buildChainView([]*x509.Certificate{leaf, intermediate, root}, [][]*x509.Certificate{{leaf, intermediate, root}}, true, "")
+	if !view.Trusted || len(view.Nodes) != 3 || len(view.Links) != 2 {
+		t.Fatalf("unexpected trusted chain view: %+v", view)
+	}
+	if !view.Nodes[0].SelfSigned || view.Nodes[2].Source != "leaf" {
+		t.Fatalf("trusted chain order is wrong: %+v", view.Nodes)
+	}
+	for _, link := range view.Links {
+		if link.Status != "valid" {
+			t.Fatalf("trusted link should be valid: %+v", link)
+		}
+	}
+
+	view = buildChainView([]*x509.Certificate{leaf, intermediate, root}, nil, false, "unknown authority")
+	if view.Trusted || len(view.Nodes) != 3 || len(view.Links) != 2 {
+		t.Fatalf("unexpected untrusted chain view: %+v", view)
+	}
+	if view.Links[0].Status != "untrusted-root" {
+		t.Fatalf("expected untrusted root link, got %+v", view.Links[0])
+	}
+}
+
+func TestChainViewMissingIntermediate(t *testing.T) {
+	leaf, _, _ := makeCertChain(t)
+	view := buildChainView([]*x509.Certificate{leaf}, nil, false, "unknown authority")
+	if len(view.Nodes) != 2 || len(view.Links) != 1 {
+		t.Fatalf("unexpected missing-chain view: %+v", view)
+	}
+	if !view.Nodes[0].Missing {
+		t.Fatalf("expected a missing issuer node, got %+v", view.Nodes[0])
+	}
+	if view.Links[0].Status != "broken" {
+		t.Fatalf("expected a broken link, got %+v", view.Links[0])
+	}
+}
+
+func TestChainViewUsesIssuerOrder(t *testing.T) {
+	leaf, intermediate, root := makeCertChain(t)
+	view := buildChainView([]*x509.Certificate{leaf, root, intermediate}, nil, false, "")
+	if len(view.Nodes) != 3 {
+		t.Fatalf("unexpected nodes: %+v", view.Nodes)
+	}
+	if view.Nodes[0].Subject != root.Subject.String() || view.Nodes[1].Subject != intermediate.Subject.String() || view.Nodes[2].Source != "leaf" {
+		t.Fatalf("chain view did not follow issuer order: %+v", view.Nodes)
+	}
+}

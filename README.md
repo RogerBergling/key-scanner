@@ -27,9 +27,9 @@ visible on the authenticated admin listener, which binds to loopback by default.
 | --- | --- |
 | ![TLS scan](docs/screenshots/public-tls.png) | ![SSH key scan](docs/screenshots/public-ssh.png) |
 
-| Certificate trust path |
-| --- |
-| ![Trust path](docs/screenshots/public-chain.png) |
+| Valid certificate chain | Broken chain |
+| --- | --- |
+| ![Valid chain](docs/screenshots/public-chain.png) | ![Broken chain](docs/screenshots/public-chain-broken.png) |
 
 | Create CSR (client-side) | Generated CSR |
 | --- | --- |
@@ -46,6 +46,10 @@ visible on the authenticated admin listener, which binds to loopback by default.
 | Private dashboard | Scan detail |
 | --- | --- |
 | ![Admin dashboard](docs/screenshots/admin-dashboard.png) | ![Scan detail](docs/screenshots/admin-scan-detail.png) |
+
+| Admin chain view |
+| --- |
+| ![Admin chain view](docs/screenshots/admin-chain.png) |
 
 | Login | Security and passkeys |
 | --- | --- |
@@ -83,9 +87,10 @@ are used.
 - Validates the leaf and chain against the host trust store, checks hostname
   coverage, expiry, path length, CA flags, key usage, EKU, and signature
   algorithm.
-- Shows the **verified trust path** root CA → intermediate CA(s) → server
-  certificate, separate from any extra cross-signed certificates served by the
-  endpoint. Root CAs are self-signed by design.
+- Shows a **visual certificate chain** root CA → intermediate CA(s) → server
+  certificate. Green links are valid signatures; dashed red links mark a missing
+  issuer, invalid signature, expired certificate, or untrusted root. Root CAs
+  are self-signed by design.
 - Flags RSA below 2048 (critical), RSA below 3072 (not future-proof), weak
   ECDSA curves, DSA, SHA-1/MD5, oversized validity, missing SANs, broad
   wildcards, missing SCTs, and broken chains.
@@ -329,7 +334,7 @@ copy-paste OpenSSH and HAProxy examples. The same playbook is in
 
 ## Quick start
 
-Requirements: Docker with Compose, or Go 1.27.4+ for local development.
+Requirements: Docker with Compose, or Go 1.27.5+ for local development.
 
 ```bash
 git clone git@github.com:RogerBergling/key-scanner.git
@@ -1039,7 +1044,7 @@ if you want anonymous pulls. Pulling a private image requires
 
 ## Development
 
-Requires Go 1.27.4+.
+Requires Go 1.27.5+.
 
 ```bash
 make test          # go test ./...

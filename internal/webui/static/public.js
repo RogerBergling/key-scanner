@@ -288,7 +288,9 @@
     if (data.trust_error) {
       frag.appendChild(section("Trust error", h("p", "muted", data.trust_error)));
     }
-    if (data.trust_path && data.trust_path.length) {
+    if (data.chain_view && data.chain_view.nodes && data.chain_view.nodes.length) {
+      frag.appendChild(section("Chain validation", renderChainView(data.chain_view)));
+    } else if (data.trust_path && data.trust_path.length) {
       frag.appendChild(section("Trust path", renderTrustPath(data.trust_path), h("p", "fine", "Root CA → intermediate CA(s) → server certificate. Root CAs are self-signed by design.")));
     }
     frag.appendChild(section("Findings", renderFindings(data.findings)));
@@ -329,6 +331,63 @@
     const cell = badge("error", "sev-info");
     cell.title = err;
     return cell;
+  }
+
+  function chainLinkLabel(status) {
+    switch (status) {
+      case "valid": return "signed";
+      case "broken": return "missing issuer";
+      case "invalid-signature": return "signature invalid";
+      case "untrusted-root": return "untrusted root";
+      case "expired": return "expired";
+      case "not-yet-valid": return "not valid yet";
+      default: return status || "unknown";
+    }
+  }
+
+  function renderChainLink(link) {
+    const status = link ? link.status : "broken";
+    const box = h("div", "chain-link " + status);
+    box.appendChild(h("span", "chain-line"));
+    box.appendChild(h("span", "chain-link-label", chainLinkLabel(status)));
+    if (link && link.detail) box.title = link.detail;
+    return box;
+  }
+
+  function renderChainNode(cert) {
+    const node = h("div", "chain-node" + (cert.missing ? " missing" : "") + (cert.self_signed ? " self-signed" : ""));
+    const role = cert.missing ? "missing issuer" : cert.source === "leaf" ? "server certificate" : cert.source === "root" || (cert.self_signed && cert.is_ca) ? "root CA" : "intermediate CA";
+    const head = h("div", "chain-node-head");
+    head.appendChild(h("span", "chain-role", role));
+    if (cert.missing) head.appendChild(badge("missing", "sev-critical"));
+    else if (cert.self_signed && cert.is_ca) {
+      const b = badge("self-signed root", "sev-info");
+      b.title = "Root CAs are self-signed by design";
+      head.appendChild(b);
+    }
+    if (!cert.missing && cert.days_remaining !== undefined && cert.days_remaining < 0) head.appendChild(badge("expired", "sev-critical"));
+    node.appendChild(head);
+    node.appendChild(h("div", "chain-subject", cert.missing ? "Issuer not served" : chainCN(cert.subject)));
+    if (cert.subject) node.appendChild(h("div", "fine mono break", cert.subject));
+    return node;
+  }
+
+  function renderChainView(view) {
+    const wrap = h("div", "chain-view");
+    const status = h("div", "chain-banner " + (view.trusted ? "ok" : "bad"));
+    status.appendChild(h("span", "chain-status-dot"));
+    status.appendChild(h("strong", null, view.trusted ? "Trusted chain" : "Chain is not trusted"));
+    if (view.error) status.title = view.error;
+    wrap.appendChild(status);
+    const flow = h("div", "chain-flow");
+    (view.nodes || []).forEach((cert, i) => {
+      if (i) flow.appendChild(renderChainLink((view.links || [])[i - 1]));
+      flow.appendChild(renderChainNode(cert));
+    });
+    wrap.appendChild(flow);
+    if (!view.trusted && view.error) wrap.appendChild(h("p", "alert", view.error));
+    wrap.appendChild(h("p", "fine", "Green links are valid signatures. A dashed red link is a broken or untrusted relationship. Root CAs are self-signed by design."));
+    return wrap;
   }
 
   function renderDeep(d) {
@@ -484,7 +543,9 @@
     }
     frag.appendChild(section("Findings", renderFindings(data.findings)));
 
-    if (data.trust_path && data.trust_path.length) {
+    if (data.chain_view && data.chain_view.nodes && data.chain_view.nodes.length) {
+      frag.appendChild(section("Chain validation", renderChainView(data.chain_view)));
+    } else if (data.trust_path && data.trust_path.length) {
       frag.appendChild(section("Trust path", renderTrustPath(data.trust_path), h("p", "fine", "Root CA → intermediate CA(s) → server certificate. Root CAs are self-signed by design.")));
     }
 

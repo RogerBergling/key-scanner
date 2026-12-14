@@ -105,3 +105,37 @@
 <p class="fine">Trust path: root CA → intermediate CA(s) → server certificate. Root CAs are self-signed by design.</p>
 {{end}}
 {{end}}
+
+{{define "chainView"}}
+{{if .Nodes}}
+<div class="chain-view">
+  <div class="chain-banner {{if .Trusted}}ok{{else}}bad{{end}}">
+    <span class="chain-status-dot"></span>
+    <strong>{{if .Trusted}}Trusted chain{{else}}Chain is not trusted{{end}}</strong>
+  </div>
+  <div class="chain-flow">
+    {{range $i, $n := .Nodes}}
+      {{if $i}}
+        {{with index $.Links (sub $i 1)}}
+        <div class="chain-link {{.Status}}" title="{{.Detail}}">
+          <span class="chain-line"></span>
+          <span class="chain-link-label">{{if eq .Status "valid"}}signed{{else if eq .Status "broken"}}missing issuer{{else if eq .Status "invalid-signature"}}signature invalid{{else if eq .Status "untrusted-root"}}untrusted root{{else if eq .Status "expired"}}expired{{else if eq .Status "not-yet-valid"}}not valid yet{{else}}{{.Status}}{{end}}</span>
+        </div>
+        {{end}}
+      {{end}}
+      <div class="chain-node {{if $n.Missing}}missing{{end}} {{if $n.SelfSigned}}self-signed{{end}}">
+        <div class="chain-node-head">
+          <span class="chain-role">{{if $n.Missing}}missing issuer{{else if eq $n.Source "leaf"}}server certificate{{else if or (eq $n.Source "root") (and $n.SelfSigned $n.IsCA)}}root CA{{else}}intermediate CA{{end}}</span>
+          {{if $n.Missing}}<span class="badge sev-critical">missing</span>{{else if and $n.SelfSigned $n.IsCA}}<span class="badge sev-info">self-signed root</span>{{end}}
+          {{if and (not $n.Missing) (lt $n.DaysRemaining 0)}}<span class="badge sev-critical">expired</span>{{end}}
+        </div>
+        <div class="chain-subject mono break">{{if $n.Missing}}Issuer not served{{else}}{{cn $n.Subject}}{{end}}</div>
+        {{if $n.Subject}}<div class="fine mono break">{{$n.Subject}}</div>{{end}}
+      </div>
+    {{end}}
+  </div>
+  {{if and (not .Trusted) .Error}}<p class="alert">{{.Error}}</p>{{end}}
+  <p class="fine">Green links are valid signatures. A dashed red link is a broken or untrusted relationship. Root CAs are self-signed by design.</p>
+</div>
+{{end}}
+{{end}}

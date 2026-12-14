@@ -25,6 +25,7 @@ type Result struct {
 	Certificate *CertInfo       `json:"certificate,omitempty"`
 	Chain       []CertInfo      `json:"chain,omitempty"`
 	TrustPath   []CertInfo      `json:"trust_path,omitempty"`
+	ChainView   *ChainView      `json:"chain_view,omitempty"`
 	Trusted     bool            `json:"trusted"`
 	TrustError  string          `json:"trust_error,omitempty"`
 	VerifiedBy  string          `json:"verified_by,omitempty"`
@@ -171,7 +172,25 @@ type CertInfo struct {
 	OCSPServers    []string  `json:"ocsp_servers,omitempty"`
 	CRLDistPoints  []string  `json:"crl_distribution_points,omitempty"`
 	InVerifiedPath bool      `json:"in_verified_path"`
-	Source         string    `json:"source,omitempty"` // leaf, intermediate, root, supplied
+	Missing        bool      `json:"missing,omitempty"`
+	Source         string    `json:"source,omitempty"` // leaf, intermediate, root, supplied, missing
+}
+
+// ChainView is the visual trust graph: nodes are ordered root-first, and each
+// link describes the relationship between a parent and its child.
+type ChainView struct {
+	Nodes   []CertInfo  `json:"nodes"`
+	Links   []ChainLink `json:"links"`
+	Trusted bool        `json:"trusted"`
+	Error   string      `json:"error,omitempty"`
+}
+
+// ChainLink is one connector in the visual chain.
+type ChainLink struct {
+	From   int    `json:"from"`
+	To     int    `json:"to"`
+	Status string `json:"status"` // valid, broken, invalid-signature, untrusted-root, expired, not-yet-valid
+	Detail string `json:"detail,omitempty"`
 }
 
 // ProtocolInfo records whether a protocol version could be negotiated.
@@ -240,6 +259,7 @@ type CertReport struct {
 	Leaf       *CertInfo       `json:"leaf,omitempty"`
 	Chain      []CertInfo      `json:"chain,omitempty"`
 	TrustPath  []CertInfo      `json:"trust_path,omitempty"`
+	ChainView  *ChainView      `json:"chain_view,omitempty"`
 	Trusted    bool            `json:"trusted"`
 	TrustError string          `json:"trust_error,omitempty"`
 	VerifiedBy string          `json:"verified_by,omitempty"`

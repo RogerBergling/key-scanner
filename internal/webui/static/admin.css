@@ -372,3 +372,38 @@ input::placeholder, textarea::placeholder { color: #48615a; }
 .chain-role { color: var(--mint); font-family: var(--mono); font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase; }
 .chain-subject { margin-top: 4px; font-size: 12px; font-weight: 560; overflow-wrap: anywhere; }
 .chain-arrow { text-align: center; color: var(--faint); font-size: 14px; line-height: 1.5; }
+
+/* Visual certificate chain */
+.chain-view { margin: 12px 0 4px; }
+.chain-banner { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; font-size: 11.5px; }
+.chain-banner.ok { color: var(--mint); border-color: rgba(143,255,207,.28); background: rgba(143,255,207,.05); }
+.chain-banner.bad { color: var(--red); border-color: rgba(255,133,144,.3); background: rgba(255,133,144,.05); }
+.chain-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chain-flow { display: flex; align-items: stretch; overflow-x: auto; padding: 12px 2px 8px; }
+.chain-node { flex: 0 0 210px; min-width: 210px; border: 1px solid var(--line); border-radius: 9px; padding: 10px 11px; background: rgba(3,12,9,.28); }
+.chain-node.missing { border: 2px dashed var(--red); background: rgba(255,133,144,.05); }
+.chain-node.self-signed { border-color: rgba(143,255,207,.25); }
+.chain-node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.chain-role { color: var(--mint); font-family: var(--mono); font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase; }
+.chain-node.missing .chain-role { color: var(--red); }
+.chain-subject { margin-top: 5px; font-size: 12px; font-weight: 560; overflow-wrap: anywhere; }
+.chain-link { flex: 0 0 78px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--faint); }
+.chain-line { width: 100%; height: 2px; background: var(--mint); position: relative; }
+.chain-line::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 7px solid var(--mint); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.chain-link.broken .chain-line,
+.chain-link.invalid-signature .chain-line,
+.chain-link.untrusted-root .chain-line,
+.chain-link.expired .chain-line,
+.chain-link.not-yet-valid .chain-line { background: none; border-top: 2px dashed var(--red); }
+.chain-link.broken .chain-line::after,
+.chain-link.invalid-signature .chain-line::after,
+.chain-link.untrusted-root .chain-line::after,
+.chain-link.expired .chain-line::after,
+.chain-link.not-yet-valid .chain-line::after { border-left-color: var(--red); }
+.chain-link-label { color: var(--faint); font-family: var(--mono); font-size: 8px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.chain-link.valid .chain-link-label { color: var(--mint); }
+.chain-link.broken .chain-link-label,
+.chain-link.invalid-signature .chain-link-label,
+.chain-link.untrusted-root .chain-link-label,
+.chain-link.expired .chain-link-label,
+.chain-link.not-yet-valid .chain-link-label { color: var(--red); }
