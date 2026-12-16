@@ -35,6 +35,10 @@ visible on the authenticated admin listener, which binds to loopback by default.
 | --- | --- |
 | ![CSR form](docs/screenshots/public-create-csr.png) | ![CSR result](docs/screenshots/public-create-csr-result.png) |
 
+| Convert: certificate inspection |
+| --- |
+| ![Convert certificate guide](docs/screenshots/public-convert.png) |
+
 | Public deep TLS scan | Admin deep scan |
 | --- | --- |
 | ![Deep TLS scan](docs/screenshots/public-deep.png) | ![Admin deep scan](docs/screenshots/admin-deep.png) |
@@ -517,6 +521,48 @@ diff <(openssl req -in request.csr -noout -pubkey) \
 Accepts public certificates/chains, CSRs, PKCS#7, PKIX PEM, and OpenSSH public
 keys. It returns normalized PEM, DER base64, parsed details, SSH authorized_keys
 lines, and local OpenSSL commands. It refuses private keys and PKCS#12.
+
+### Certificate and chain inspection
+
+The **Convert** tab also carries a detailed local OpenSSL guide. The long-form
+reference is [`docs/certificate-inspection.md`](docs/certificate-inspection.md).
+
+```bash
+# Live endpoint: SNI, served chain, verification
+timeout 10 openssl s_client -connect example.com:443 \
+  -servername example.com -showcerts -verify_return_error </dev/null
+
+# Explicit root + served intermediates + hostname + built chain
+openssl verify -CAfile root.pem -untrusted intermediates.pem \
+  -purpose sslserver -verify_hostname example.com \
+  -show_chain leaf.pem
+
+# Inspect a certificate file
+openssl x509 -in leaf.pem -noout -text
+openssl x509 -in leaf.pem -noout -dates -fingerprint -sha256 \
+  -ext subjectAltName,basicConstraints,keyUsage,extendedKeyUsage
+openssl x509 -in leaf.pem -noout -checkhost example.com
+openssl x509 -in leaf.pem -noout -checkend 2592000
+
+# PKCS#12: inspect without printing the key, then extract only if needed
+openssl pkcs12 -in bundle.p12 -info -noout
+(umask 077; openssl pkcs12 -in bundle.p12 -nocerts -noenc -out leaf.key)
+chmod 600 leaf.key
+```
+
+- `s_client -showcerts` shows what the server sent; it does not prove trust.
+- `verify -show_chain` shows the path built by OpenSSL and exposes missing
+  intermediates.
+- `x509 -ocsp_uri` empty means stapling is not applicable (for example,
+  Let's Encrypt after its 2025 OCSP shutdown), not a missing setting.
+- A self-signed root is normal; a self-signed leaf is not.
+- `-noenc` is the OpenSSL 3 spelling; `-nodes` is the older equivalent.
+- PKCS#12 normally contains a private key. Never upload it to this converter or
+  any website.
+- Options shown were checked with OpenSSL 3.5; older 1.1.x builds may lack some
+  flags (`-verify_hostname`, `-checkhost`, `-noenc`). Check `openssl ... -help`.
+- Man pages: `man openssl-s_client`, `man openssl-x509`, `man x509v3_config`,
+  `man openssl-verify`, `man openssl-pkcs12`, `man openssl-pkey`.
 
 ## Future-proof TLS: the rules
 

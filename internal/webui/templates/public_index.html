@@ -388,6 +388,151 @@ openssl req -in example.csr -noout -text</code></pre>
         </div>
         <p class="fine">Use a disposable directory, keep private keys at mode 600, and prefer your local OpenSSL. The reputable online checkers linked in the Guides tab are fine for public certificates, never for private keys.</p>
       </article>
+
+      <div class="guide-grid">
+        <article class="card guide">
+          <p class="eyebrow">x509 · chain anatomy</p>
+          <h3>How a certificate chain is supposed to work</h3>
+          <pre><code>Server certificate (leaf)
+        ↑ signed by
+Intermediate CA(s)
+        ↑ signed by
+Root CA — trust anchor, self-signed</code></pre>
+          <ul>
+            <li>A server should send the <strong>leaf plus all intermediate CA certificates</strong>. The root is normally kept in the client trust store, not sent by the server.</li>
+            <li>The root being self-signed is normal. A <strong>self-signed leaf</strong> is the problem.</li>
+            <li><code>s_client -showcerts</code> shows what the server sent. It does <strong>not</strong> prove the chain is trusted or that the hostname matches.</li>
+            <li>Trust requires: a chain to a trusted root, valid dates and signatures, an allowed purpose (serverAuth), and a matching SAN/hostname.</li>
+          </ul>
+          <p class="fine">A chain can be cryptographically valid and still fail because an intermediate is missing, a certificate expired, the root is not trusted, or the hostname is not in the SAN.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">live tls · s_client</p>
+          <h3>Inspect a live endpoint with <code>openssl s_client</code></h3>
+          <pre><code># SNI + served chain + verification errors
+timeout 10 openssl s_client -connect example.com:443 \
+  -servername example.com -showcerts -verify_return_error \
+  &lt;/dev/null
+
+# Explicit trust anchor and hostname check
+timeout 10 openssl s_client -connect example.com:443 \
+  -servername example.com -CAfile root.pem \
+  -verify_hostname example.com -verify_return_error \
+  &lt;/dev/null
+
+# OCSP stapling and ALPN offer
+timeout 10 openssl s_client -connect example.com:443 \
+  -servername example.com -status -alpn h2,http/1.1 \
+  &lt;/dev/null
+
+# Inspect the leaf served by the endpoint
+timeout 10 openssl s_client -connect example.com:443 \
+  -servername example.com &lt;/dev/null 2&gt;/dev/null \
+  | openssl x509 -noout -subject -issuer -dates -fingerprint -sha256</code></pre>
+          <p class="fine"><code>-servername</code> sends SNI and selects the virtual host. Always use it for HTTPS. Without it you may inspect a different certificate or default vhost. <code>-verify_hostname</code> checks the SAN; <code>-verify_return_error</code> stops the handshake on verification failure. Inspect the <code>Verify return code</code> line too.</p>
+          <p class="fine"><code>-status</code> shows whether an OCSP response was stapled. No response does not automatically mean a bad server; check <code>-ocsp_uri</code> first. <code>-showcerts</code> lists the served chain; use <code>openssl verify</code> to test trust. For TLS 1.3 post-quantum groups, add <code>-tls1_3 -groups X25519MLKEM768</code>.</p>
+          <p class="fine"><code>timeout</code> is GNU coreutils; on macOS use <code>gtimeout</code> from coreutils or omit it. See <code>man openssl-s_client</code> for STARTTLS options such as <code>-starttls smtp</code>.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">certificate file · x509</p>
+          <h3>Read certificates with <code>openssl x509</code> / <code>openssl-x509</code></h3>
+          <pre><code># Full human-readable certificate
+openssl x509 -in leaf.pem -noout -text
+
+# Focused fields
+openssl x509 -in leaf.pem -noout -subject -issuer -serial \
+  -dates -fingerprint -sha256 -nameopt RFC2253
+
+# SAN, CA flag, key usage, and extended key usage
+openssl x509 -in leaf.pem -noout \
+  -ext subjectAltName,basicConstraints,keyUsage,extendedKeyUsage
+
+# Hostname, IP, and expiry checks (exit status matters)
+openssl x509 -in leaf.pem -noout -checkhost example.com
+openssl x509 -in leaf.pem -noout -checkip 203.0.113.10
+openssl x509 -in leaf.pem -noout -checkend 2592000
+
+# OCSP responder URL and public key
+openssl x509 -in leaf.pem -noout -ocsp_uri
+openssl x509 -in leaf.pem -noout -pubkey</code></pre>
+          <p class="fine"><code>-checkend 2592000</code> exits 0 only when the certificate is valid for at least 30 more days. DER input needs <code>-inform DER</code>. <code>-ocsp_uri</code> prints nothing when the CA has no OCSP responder (for example, Let’s Encrypt after 2025); that means stapling is not applicable, not missing. Compare the public key with the private key using the command in the next card.</p>
+          <p class="fine">See <code>man openssl-x509</code> for the command and <code>man x509v3_config</code> for X.509 extension configuration and rules.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">trust path · verify</p>
+          <h3>Verify a chain and hostname with <code>openssl verify</code></h3>
+          <pre><code># Use the system trust store and served intermediates
+openssl verify -purpose sslserver -verify_hostname example.com \
+  -untrusted intermediates.pem -show_chain leaf.pem
+
+# Explicit private/test trust anchor
+openssl verify -CAfile root.pem -untrusted intermediates.pem \
+  -purpose sslserver -verify_hostname example.com \
+  -show_chain leaf.pem</code></pre>
+          <ul>
+            <li><code>-CAfile</code> / <code>-trusted</code> are trust anchors (usually the root).</li>
+            <li><code>-untrusted</code> supplies intermediate certificates; the positional file is the leaf.</li>
+            <li><code>-show_chain</code> prints the path OpenSSL built, which is the fastest way to see whether an intermediate is missing.</li>
+            <li><code>-purpose sslserver</code> enforces serverAuth EKU; <code>-verify_hostname</code> checks the SAN.</li>
+          </ul>
+          <table>
+            <thead><tr><th>Error</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><code>unable to get local issuer certificate</code></td><td>Missing intermediate or untrusted root.</td></tr>
+              <tr><td><code>certificate has expired</code></td><td>The leaf or a CA certificate is outside its validity window.</td></tr>
+              <tr><td><code>self-signed certificate</code></td><td>A self-signed certificate is being treated as untrusted; only a root trust anchor should be self-signed.</td></tr>
+              <tr><td>hostname mismatch</td><td>The requested name is not in the certificate SAN (or CN fallback, which modern clients no longer use).</td></tr>
+            </tbody>
+          </table>
+          <p class="fine">See <code>man openssl-verify</code>. A chain verifies independently of the hostname unless you add <code>-verify_hostname</code>; always test both.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">pkcs#12 · bundle</p>
+          <h3>Inspect and extract <code>.p12</code> / <code>.pfx</code> with <code>openssl pkcs12</code></h3>
+          <pre><code># Prompt for the password; show structure without printing the key
+openssl pkcs12 -in bundle.p12 -info -noout
+
+# Extract only the leaf certificate and CA certificates
+openssl pkcs12 -in bundle.p12 -nokeys -clcerts -out leaf.pem
+openssl pkcs12 -in bundle.p12 -nokeys -cacerts -out chain.pem
+
+# Extract a private key only when needed; never echo it to a terminal
+(umask 077; openssl pkcs12 -in bundle.p12 -nocerts -noenc -out leaf.key)
+chmod 600 leaf.key
+
+# Modern export with the certificate chain attached
+openssl pkcs12 -export -out bundle.p12 \
+  -inkey leaf.key -in leaf.pem -certfile chain.pem \
+  -name "example.com"</code></pre>
+          <p class="notice"><strong>A PKCS#12 file normally contains the private key.</strong> Never upload it to this converter or any website. Work in a disposable directory, keep extracted keys at mode 600, and delete them when finished.</p>
+          <p class="fine"><code>-noenc</code> is the OpenSSL 3 spelling; <code>-nodes</code> is the older/deprecated equivalent. Prefer the interactive password prompt or <code>-passin env:P12_PASSWORD</code> instead of putting a password in shell history. <code>-legacy</code> enables old RC2/3DES bundles for compatibility only; it does not create modern encryption. See <code>man openssl-pkcs12</code>.</p>
+        </article>
+
+        <article class="card guide">
+          <p class="eyebrow">quick reference · safety</p>
+          <h3>Quick checks and man pages</h3>
+          <table>
+            <thead><tr><th>Task</th><th>Command</th></tr></thead>
+            <tbody>
+              <tr><td>Live TLS chain</td><td><code>s_client -connect host:443 -servername host -showcerts</code></td></tr>
+              <tr><td>Trust + hostname</td><td><code>verify -CAfile root.pem -untrusted chain.pem -verify_hostname host leaf.pem</code></td></tr>
+              <tr><td>Cert fields / SAN</td><td><code>x509 -in cert.pem -noout -text -ext subjectAltName</code></td></tr>
+              <tr><td>Expiry check</td><td><code>x509 -in cert.pem -noout -checkend 2592000</code></td></tr>
+              <tr><td>Cert/key match</td><td><code>diff &lt;(x509 -in cert.pem -noout -pubkey) &lt;(pkey -in key.pem -pubout)</code></td></tr>
+              <tr><td>OCSP stapling</td><td><code>s_client -status</code> and <code>x509 -ocsp_uri</code></td></tr>
+              <tr><td>P12 structure</td><td><code>pkcs12 -info -noout</code></td></tr>
+              <tr><td>Pure PQ group offer</td><td><code>s_client -tls1_3 -groups X25519MLKEM768</code></td></tr>
+            </tbody>
+          </table>
+          <p class="fine">Options shown were checked with OpenSSL 3.5. Older 1.1.x builds may lack <code>-verify_hostname</code>, <code>-checkhost</code>, or <code>-noenc</code>; check <code>openssl ... -help</code> on your system.</p>
+          <p class="fine"><strong>Man pages:</strong> <code>man openssl-s_client</code>, <code>man openssl-x509</code>, <code>man x509v3_config</code>, <code>man openssl-verify</code>, <code>man openssl-pkcs12</code>, <code>man openssl-pkey</code>.</p>
+          <p class="fine">Safety: certificates, CSRs, and public keys are public material. Private keys and PKCS#12 bundles are secret. Do not paste private keys into this page or any online checker; only run live commands against systems you are authorized to test.</p>
+        </article>
+      </div>
     </section>
 
     <section class="panel" id="tab-remediation" aria-labelledby="remediation-heading">
