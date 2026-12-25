@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM golang:1.27-alpine AS build
+FROM golang:1.27.5-alpine AS build
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /src
 
@@ -15,8 +15,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \
     -o /out/key-scanner .
 
-FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata \
+FROM alpine:3.25
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 10001 key-scanner \
     && adduser -S -D -H -u 10001 -G key-scanner key-scanner \
     && mkdir -p /data \
